@@ -64,12 +64,24 @@ impl TensorDataset {
             )));
         }
         let indices = [index];
+        let input = gather_rows(&self.inner, &indices);
+        let target = gather_rows(&self.targets, &indices);
+        // A sample drops the batch axis for non-scalar feature/target tensors.
+        // Rank-1 datasets intentionally keep a [1] feature/label vector.
         Ok((
             Tensor {
-                inner: gather_rows(&self.inner, &indices),
+                inner: if self.inner.ndim() > 1 {
+                    input.squeeze(0)
+                } else {
+                    input
+                },
             },
             Tensor {
-                inner: gather_rows(&self.targets, &indices),
+                inner: if self.targets.ndim() > 1 {
+                    target.squeeze(0)
+                } else {
+                    target
+                },
             },
         ))
     }
@@ -128,6 +140,52 @@ impl Batch {
             .into_iter()
             .map(|v| v as usize)
             .collect()
+    }
+}
+
+/// Lazy iterator over a single DataLoader epoch.
+#[pyclass]
+pub struct DataLoaderIter {
+    inputs: RustTensor,
+    targets: RustTensor,
+    order: Option<Vec<usize>>,
+    len: usize,
+    batch_size: usize,
+    drop_last: bool,
+    position: usize,
+}
+
+#[pymethods]
+impl DataLoaderIter {
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__(&mut self) -> Option<(Tensor, Tensor)> {
+        if self.position >= self.len {
+            return None;
+        }
+        let remaining = self.len - self.position;
+        let size = remaining.min(self.batch_size);
+        if size < self.batch_size && self.drop_last {
+            self.position = self.len;
+            return None;
+        }
+
+        let end = self.position + size;
+        let indices = match &self.order {
+            Some(order) => order[self.position..end].to_vec(),
+            None => (self.position..end).collect(),
+        };
+        self.position = end;
+        Some((
+            Tensor {
+                inner: gather_rows(&self.inputs, &indices),
+            },
+            Tensor {
+                inner: gather_rows(&self.targets, &indices),
+            },
+        ))
     }
 }
 
@@ -205,37 +263,24 @@ impl DataLoader {
         }
     }
 
-    /// Iterate over batches as Python tuples of (inputs, targets).
-    pub fn iter<'py>(&self, _py: Python<'py>) -> PyResult<Vec<(Tensor, Tensor)>> {
-        let mut order: Vec<usize> = (0..self.len).collect();
-        if self.shuffle {
+    /// Create a lazy iterator over batches. Tensor data is gathered only by next().
+    pub fn iter(&self) -> DataLoaderIter {
+        let order = if self.shuffle {
+            let mut order: Vec<usize> = (0..self.len).collect();
             ::fastnn::rng::shuffle(&mut order);
+            Some(order)
+        } else {
+            None
+        };
+        DataLoaderIter {
+            inputs: self.inputs.clone(),
+            targets: self.targets.clone(),
+            order,
+            len: self.len,
+            batch_size: self.batch_size,
+            drop_last: self.drop_last,
+            position: 0,
         }
-
-        let mut batches = Vec::new();
-        let mut pos = 0;
-        while pos < self.len {
-            let remaining = self.len - pos;
-            let size = remaining.min(self.batch_size);
-            if size < self.batch_size && self.drop_last {
-                break;
-            }
-
-            let indices = &order[pos..pos + size];
-            let inputs_batch = gather_rows(&self.inputs, indices);
-            let targets_batch = gather_rows(&self.targets, indices);
-
-            batches.push((
-                Tensor {
-                    inner: inputs_batch,
-                },
-                Tensor {
-                    inner: targets_batch,
-                },
-            ));
-            pos += size;
-        }
-        Ok(batches)
     }
 }
 

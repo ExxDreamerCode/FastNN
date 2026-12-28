@@ -17,7 +17,7 @@ mod serialize;
 mod tensor;
 
 pub use autograd::{detect_anomaly, no_grad};
-pub use data::{Batch, DataLoader, Mnist, Split, TensorDataset};
+pub use data::{Batch, DataLoader, DataLoaderIter, Mnist, Split, TensorDataset};
 pub use fns::{cross_entropy, load, manual_seed, save};
 pub use losses::{
     bce, bce_with_logits, dice, focal_bce_with_logits, gaussian_nll, huber, kl_divergence, mae,
@@ -47,6 +47,7 @@ fn fastnn(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Param>()?;
     m.add_class::<TensorDataset>()?;
     m.add_class::<DataLoader>()?;
+    m.add_class::<DataLoaderIter>()?;
     m.add_class::<Batch>()?;
     m.add_class::<Mnist>()?;
     m.add_class::<Split>()?;

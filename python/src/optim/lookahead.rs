@@ -10,11 +10,11 @@ use ::fastnn::tensor::Tensor as RustTensor;
 /// `alpha` of the way toward the fast weights.
 #[pyclass]
 pub struct Lookahead {
-    inner: Py<pyo3::PyAny>,
-    slow: Vec<RustTensor>,
-    k: usize,
-    alpha: f32,
-    since_sync: usize,
+    pub(crate) inner: Py<pyo3::PyAny>,
+    pub(crate) slow: Vec<RustTensor>,
+    pub(crate) k: usize,
+    pub(crate) alpha: f32,
+    pub(crate) since_sync: usize,
 }
 
 #[pymethods]
@@ -46,6 +46,11 @@ impl Lookahead {
             alpha,
             since_sync: 0,
         })
+    }
+
+    /// Parameters managed by the wrapped optimizer.
+    pub fn parameters(&self, py: Python) -> PyResult<Vec<Py<Param>>> {
+        self.inner.bind(py).call_method0("parameters")?.extract()
     }
 
     /// Apply one inner step, then sync slow weights every `k` steps.

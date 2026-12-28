@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::nn::sequential::Sequential;
-use crate::optim::{Adadelta, Adagrad, Adam, AdamW, Lion, RAdam, RMSprop, SGD};
+use crate::optim::{Adadelta, Adagrad, Adam, AdamW, Lion, Lookahead, RAdam, RMSprop, SGD};
 use crate::tensor::Tensor;
 use ::fastnn::optim::{Optimizer, OptimizerState};
 use ::fastnn::serialize::{
@@ -113,6 +113,7 @@ pub fn save_training_py(
     for (name, tensor) in state.tensors {
         tensors.insert(format!("optim/{name}"), tensor);
     }
+    save_lookahead_state(optimizer, &mut tensors)?;
     // Keep legacy scalar keys for compatibility with Rust/core readers, and
     // write exact limbs for Python's lossless u64 restoration.
     tensors.insert(
@@ -186,6 +187,7 @@ pub fn load_training_py(
     }
     let step = load_counter(&saved, "meta/step_exact", "meta/step")?;
     let optimizer_steps = load_counter(&saved, "meta/optim_steps_exact", "meta/optim_steps")?;
+    let lookahead_state = validate_lookahead_state(optimizer, &saved)?;
     let mut state = OptimizerState::new(optimizer_steps);
     for (name, tensor) in &saved {
         if let Some(slot) = name.strip_prefix("optim/") {
@@ -195,6 +197,7 @@ pub fn load_training_py(
 
     // Restore optimizer state only after all checkpoint/model validation passed.
     restore_optimizer_state(optimizer, state)?;
+    restore_lookahead_state(optimizer, lookahead_state)?;
 
     for (name, p) in params.iter() {
         let tensor = &saved[&format!("param/{name}")];
@@ -220,38 +223,48 @@ pub fn load_training_py(
 }
 
 /// Identify the concrete optimizer type so incompatible state cannot be loaded silently.
-fn optimizer_kind(optimizer: &Bound<'_, PyAny>) -> PyResult<&'static str> {
+fn optimizer_kind(optimizer: &Bound<'_, PyAny>) -> PyResult<String> {
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Lookahead>>() {
+        let py = optimizer.py();
+        let inner = opt.inner.clone_ref(py);
+        return Ok(format!("Lookahead<{}>", optimizer_kind(inner.bind(py))?));
+    }
     if optimizer.extract::<PyRef<'_, Adam>>().is_ok() {
-        return Ok("Adam");
+        return Ok("Adam".into());
     }
     if optimizer.extract::<PyRef<'_, AdamW>>().is_ok() {
-        return Ok("AdamW");
+        return Ok("AdamW".into());
     }
     if optimizer.extract::<PyRef<'_, SGD>>().is_ok() {
-        return Ok("SGD");
+        return Ok("SGD".into());
     }
     if optimizer.extract::<PyRef<'_, RMSprop>>().is_ok() {
-        return Ok("RMSprop");
+        return Ok("RMSprop".into());
     }
     if optimizer.extract::<PyRef<'_, Adagrad>>().is_ok() {
-        return Ok("Adagrad");
+        return Ok("Adagrad".into());
     }
     if optimizer.extract::<PyRef<'_, Adadelta>>().is_ok() {
-        return Ok("Adadelta");
+        return Ok("Adadelta".into());
     }
     if optimizer.extract::<PyRef<'_, RAdam>>().is_ok() {
-        return Ok("RAdam");
+        return Ok("RAdam".into());
     }
     if optimizer.extract::<PyRef<'_, Lion>>().is_ok() {
-        return Ok("Lion");
+        return Ok("Lion".into());
     }
     Err(pyo3::exceptions::PyTypeError::new_err(
-        "training checkpoints support Adam, AdamW, SGD, RMSprop, Adagrad, Adadelta, RAdam, or Lion",
+        "training checkpoints support Adam, AdamW, SGD, RMSprop, Adagrad, Adadelta, RAdam, Lion, and Lookahead wrapping one of these optimizers",
     ))
 }
 
-/// Extract the core optimizer state from a supported Python optimizer wrapper.
+/// Extract the core optimizer state, unwrapping Lookahead decorators.
 fn optimizer_state(optimizer: &Bound<'_, PyAny>) -> PyResult<OptimizerState> {
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Lookahead>>() {
+        let py = optimizer.py();
+        let inner = opt.inner.clone_ref(py);
+        return optimizer_state(inner.bind(py));
+    }
     if let Ok(opt) = optimizer.extract::<PyRef<'_, Adam>>() {
         return Ok(opt.inner.state());
     }
@@ -277,12 +290,98 @@ fn optimizer_state(optimizer: &Bound<'_, PyAny>) -> PyResult<OptimizerState> {
         return Ok(opt.inner.state());
     }
     Err(pyo3::exceptions::PyTypeError::new_err(
-        "save_training expects Adam, AdamW, SGD, RMSprop, Adagrad, Adadelta, RAdam, or Lion",
+        "unsupported optimizer for save_training",
     ))
+}
+
+/// Persist Lookahead's slow weights and synchronization position alongside its inner optimizer.
+fn save_lookahead_state(
+    optimizer: &Bound<'_, PyAny>,
+    tensors: &mut BTreeMap<String, RustTensor>,
+) -> PyResult<()> {
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Lookahead>>() {
+        save_counter(tensors, "meta/lookahead/k", opt.k as u64);
+        save_counter(tensors, "meta/lookahead/since_sync", opt.since_sync as u64);
+        tensors.insert(
+            "meta/lookahead/alpha".into(),
+            RustTensor::from_vec(vec![opt.alpha], &[1]),
+        );
+        for (index, value) in opt.slow.iter().enumerate() {
+            tensors.insert(format!("lookahead/slow/{index}"), value.cpu());
+        }
+    }
+    Ok(())
+}
+
+/// Validate Lookahead metadata and shadow tensors before changing model or optimizer state.
+fn validate_lookahead_state(
+    optimizer: &Bound<'_, PyAny>,
+    saved: &BTreeMap<String, RustTensor>,
+) -> PyResult<Option<(Vec<RustTensor>, usize)>> {
+    let Ok(opt) = optimizer.extract::<PyRef<'_, Lookahead>>() else {
+        return Ok(None);
+    };
+    let k = load_counter(saved, "meta/lookahead/k", "meta/lookahead/k_0")?;
+    if k != opt.k as u64 {
+        return Err(PyRuntimeError::new_err(
+            "load_training: Lookahead k does not match",
+        ));
+    }
+    let alpha = saved.get("meta/lookahead/alpha").ok_or_else(|| {
+        PyRuntimeError::new_err("load_training: checkpoint has no Lookahead alpha")
+    })?;
+    if alpha.shape() != [1] || alpha.to_vec()[0] != opt.alpha {
+        return Err(PyRuntimeError::new_err(
+            "load_training: Lookahead alpha does not match",
+        ));
+    }
+    let since_sync = load_counter(
+        saved,
+        "meta/lookahead/since_sync",
+        "meta/lookahead/since_sync_0",
+    )?;
+    if since_sync >= k || since_sync > usize::MAX as u64 {
+        return Err(PyRuntimeError::new_err(
+            "load_training: invalid Lookahead sync position",
+        ));
+    }
+
+    let mut slow = Vec::with_capacity(opt.slow.len());
+    for (index, current) in opt.slow.iter().enumerate() {
+        let key = format!("lookahead/slow/{index}");
+        let tensor = saved.get(&key).ok_or_else(|| {
+            PyRuntimeError::new_err(format!("load_training: checkpoint has no '{key}'"))
+        })?;
+        if tensor.shape() != current.shape() {
+            return Err(PyRuntimeError::new_err(format!(
+                "load_training: Lookahead slow weight {index} shape mismatch"
+            )));
+        }
+        slow.push(tensor.to(current.device()));
+    }
+    Ok(Some((slow, since_sync as usize)))
+}
+
+/// Apply already-validated Lookahead shadow state.
+fn restore_lookahead_state(
+    optimizer: &Bound<'_, PyAny>,
+    state: Option<(Vec<RustTensor>, usize)>,
+) -> PyResult<()> {
+    if let Some((slow, since_sync)) = state {
+        let mut opt = optimizer.extract::<PyRefMut<'_, Lookahead>>()?;
+        opt.slow = slow;
+        opt.since_sync = since_sync;
+    }
+    Ok(())
 }
 
 /// Restore serialized state into the supplied Python optimizer wrapper.
 fn restore_optimizer_state(optimizer: &Bound<'_, PyAny>, state: OptimizerState) -> PyResult<()> {
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Lookahead>>() {
+        let py = optimizer.py();
+        let inner = opt.inner.clone_ref(py);
+        return restore_optimizer_state(inner.bind(py), state);
+    }
     if let Ok(mut opt) = optimizer.extract::<PyRefMut<'_, Adam>>() {
         return opt
             .inner
@@ -332,7 +431,7 @@ fn restore_optimizer_state(optimizer: &Bound<'_, PyAny>, state: OptimizerState) 
             .map_err(|e| PyRuntimeError::new_err(e.to_string()));
     }
     Err(pyo3::exceptions::PyTypeError::new_err(
-        "load_training expects Adam, AdamW, SGD, RMSprop, Adagrad, Adadelta, RAdam, or Lion",
+        "unsupported optimizer for load_training",
     ))
 }
 

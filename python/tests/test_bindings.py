@@ -1035,3 +1035,66 @@ def test_safetensors_load_shape_error_does_not_partially_mutate_model(tmp_path):
 
     after = [param.value().to_vec() for param in target.parameters()]
     assert after == before
+
+def test_tensor_dataset_get_drops_batch_dimension():
+    dataset = fn.TensorDataset(
+        fn.Tensor([float(i) for i in range(24)], [2, 3, 4]),
+        fn.Tensor([0.0, 1.0], [2]),
+    )
+    x, y = dataset.get(1)
+    assert x.shape() == [3, 4]
+    assert x.to_vec() == list(map(float, range(12, 24)))
+    assert y.shape() == [1]
+    assert y.to_vec() == [1.0]
+    assert dataset.input_shape() == [3, 4]
+    assert dataset.target_shape() == [1]
+
+
+def test_dataloader_iter_is_lazy_and_reiterable():
+    inputs = fn.Tensor([float(i) for i in range(10)], [10, 1])
+    targets = fn.Tensor([float(i) for i in range(10)], [10, 1])
+    loader = fn.DataLoader(inputs, targets, batch_size=4)
+
+    epoch = loader.iter()
+    assert not isinstance(epoch, list)
+    first_x, first_y = next(epoch)
+    assert first_x.shape() == [4, 1]
+    assert first_y.to_vec() == [0.0, 1.0, 2.0, 3.0]
+    remaining = list(epoch)
+    assert [len(x.to_vec()) for x, _ in remaining] == [4, 2]
+    assert list(loader.iter())[0][0].to_vec() == [0.0, 1.0, 2.0, 3.0]
+
+
+def test_lookahead_exposes_inner_parameters_and_roundtrips_checkpoint(tmp_path):
+    path = str(tmp_path / "lookahead.fdl")
+    model = _make_model()
+    optimizer = fn.Lookahead(fn.Adam(model.parameters(), lr=0.001), k=3, alpha=0.5)
+    x = fn.Tensor.randn([4, 4])
+    targets = [0, 1, 2, 0]
+
+    assert len(optimizer.parameters()) == len(model.parameters())
+    for _ in range(2):
+        optimizer.zero_grad()
+        fn.cross_entropy(model.forward(x), targets).backward()
+        optimizer.step()
+
+    fn.save_training_py(model, optimizer, 17, path)
+
+    restored_model = _make_model()
+    restored_optimizer = fn.Lookahead(
+        fn.Adam(restored_model.parameters(), lr=0.001), k=3, alpha=0.5
+    )
+    assert fn.load_training_py(restored_model, restored_optimizer, path) == 17
+
+    for original, restored in zip(model.parameters(), restored_model.parameters()):
+        assert original.value().to_vec() == restored.value().to_vec()
+
+    for current_model, current_optimizer in (
+        (model, optimizer),
+        (restored_model, restored_optimizer),
+    ):
+        current_optimizer.zero_grad()
+        fn.cross_entropy(current_model.forward(x), targets).backward()
+        current_optimizer.step()
+    for original, restored in zip(model.parameters(), restored_model.parameters()):
+        assert original.value().to_vec() == restored.value().to_vec()
