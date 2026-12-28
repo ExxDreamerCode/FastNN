@@ -812,13 +812,13 @@ def test_dataloader_shuffle_uses_manual_seed_and_keeps_pairs_aligned():
     loader.shuffle(True)
 
     fn.manual_seed(1234)
-    first = loader.iter()
-    first_inputs = [row for x, _ in first for row in x.to_vec()]
+    first = list(loader.iter())
+    first_inputs = [value for x, _ in first for value in x.to_vec()]
     first_targets = [value for _, y in first for value in y.to_vec()]
 
     fn.manual_seed(1234)
-    second = loader.iter()
-    second_inputs = [row for x, _ in second for row in x.to_vec()]
+    second = list(loader.iter())
+    second_inputs = [value for x, _ in second for value in x.to_vec()]
     second_targets = [value for _, y in second for value in y.to_vec()]
 
     assert first_inputs == second_inputs
