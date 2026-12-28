@@ -969,3 +969,69 @@ def test_training_checkpoint_preserves_large_u64_step(tmp_path):
     restored_model = _make_model()
     restored_optimizer = fn.Adam(restored_model.parameters(), lr=0.001)
     assert fn.load_training_py(restored_model, restored_optimizer, path) == expected_step
+
+
+def test_embedding_lookup_rejects_out_of_range_ids():
+    embedding = fn.Embedding(vocab=4, dim=2)
+    with pytest.raises(ValueError, match="embedding id"):
+        embedding.lookup([0, 4])
+
+
+def test_dataset_and_loader_reject_scalar_tensors():
+    scalar = fn.Tensor([1.0], [])
+    rows = fn.Tensor([1.0, 2.0], [2])
+    with pytest.raises(ValueError, match="batch dimension"):
+        fn.TensorDataset(scalar, rows)
+    with pytest.raises(ValueError, match="batch dimension"):
+        fn.DataLoader(scalar, rows, batch_size=1)
+
+
+def test_fdl_load_shape_error_does_not_partially_mutate_model(tmp_path):
+    path = str(tmp_path / "source.fdl")
+    source = fn.Sequential()
+    source.add(fn.Linear(4, 3))
+    source.add(fn.Linear(3, 2))
+    fn.save(source, path)
+
+    target = fn.Sequential()
+    target.add(fn.Linear(4, 3))
+    target.add(fn.Linear(3, 5))
+    before = [param.value().to_vec() for param in target.parameters()]
+
+    with pytest.raises(RuntimeError, match="shape mismatch"):
+        fn.load(target, path)
+
+    after = [param.value().to_vec() for param in target.parameters()]
+    assert after == before
+
+
+def test_training_load_optimizer_mismatch_does_not_mutate_model(tmp_path):
+    path = str(tmp_path / "adam.fdl")
+    source = _make_model()
+    fn.save_training_py(source, fn.Adam(source.parameters(), lr=0.001), 3, path)
+
+    target = _make_model()
+    before = [param.value().to_vec() for param in target.parameters()]
+    optimizer = fn.SGD(target.parameters(), 0.1, 0.0, 0.0, 0.0, False)
+    with pytest.raises(RuntimeError, match="optimizer does not match"):
+        fn.load_training_py(target, optimizer, path)
+    assert [param.value().to_vec() for param in target.parameters()] == before
+
+
+def test_safetensors_load_shape_error_does_not_partially_mutate_model(tmp_path):
+    path = str(tmp_path / "source.safetensors")
+    source = fn.Sequential()
+    source.add(fn.Linear(4, 3))
+    source.add(fn.Linear(3, 2))
+    fn.save_safetensors_py(source, path)
+
+    target = fn.Sequential()
+    target.add(fn.Linear(4, 3))
+    target.add(fn.Linear(3, 5))
+    before = [param.value().to_vec() for param in target.parameters()]
+
+    with pytest.raises(RuntimeError, match="shape mismatch"):
+        fn.load_safetensors_py(target, path)
+
+    after = [param.value().to_vec() for param in target.parameters()]
+    assert after == before

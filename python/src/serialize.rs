@@ -44,9 +44,12 @@ fn load_counter(
             let tensor = saved.get(&key).ok_or_else(|| {
                 PyRuntimeError::new_err(format!("load_training: checkpoint has no '{key}'"))
             })?;
-            let raw = tensor.to_vec().first().copied().ok_or_else(|| {
-                PyRuntimeError::new_err(format!("load_training: counter '{key}' is empty"))
-            })?;
+            if tensor.shape() != [1] {
+                return Err(PyRuntimeError::new_err(format!(
+                    "load_training: counter '{key}' must contain exactly one value"
+                )));
+            }
+            let raw = tensor.to_vec()[0];
             if !raw.is_finite() || raw < 0.0 || raw.fract() != 0.0 || raw >= COUNTER_RADIX as f32 {
                 return Err(PyRuntimeError::new_err(format!(
                     "load_training: invalid counter limb in '{key}'"
@@ -64,13 +67,18 @@ fn load_counter(
     }
 
     // Read checkpoints written before exact counter limbs were introduced.
-    let raw = saved
-        .get(legacy_key)
-        .and_then(|tensor| tensor.to_vec().first().copied())
-        .ok_or_else(|| {
-            PyRuntimeError::new_err(format!("load_training: checkpoint has no '{legacy_key}'"))
-        })?;
-    if !raw.is_finite() || raw < 0.0 {
+    let tensor = saved.get(legacy_key).ok_or_else(|| {
+        PyRuntimeError::new_err(format!("load_training: checkpoint has no '{legacy_key}'"))
+    })?;
+    if tensor.shape() != [1] {
+        return Err(PyRuntimeError::new_err(format!(
+            "load_training: counter '{legacy_key}' must contain exactly one value"
+        )));
+    }
+    let raw = tensor.to_vec()[0];
+    // Legacy counters were stored as F32, so only finite, non-negative whole
+    // values below 2^64 can be converted without saturating or truncating.
+    if !raw.is_finite() || raw < 0.0 || raw.fract() != 0.0 || raw >= (u64::MAX as f32) {
         return Err(PyRuntimeError::new_err(format!(
             "load_training: invalid counter '{legacy_key}'"
         )));
@@ -139,7 +147,11 @@ pub fn load_training_py(
         ));
     }
 
+    // Validate every model tensor and all checkpoint metadata before mutating
+    // either the model or optimizer. A malformed checkpoint must not leave a
+    // half-restored training session.
     let params = model.named_parameters(py)?;
+    let buffers = model.named_buffers(py)?;
     for (name, p) in params.iter() {
         let key = format!("param/{name}");
         let tensor = saved.get(&key).ok_or_else(|| {
@@ -147,18 +159,14 @@ pub fn load_training_py(
                 "load_training: checkpoint has no parameter '{name}'"
             ))
         })?;
-        let py_param = p.borrow(py);
-        if py_param.inner.shape() != tensor.shape() {
+        if p.borrow(py).inner.shape() != tensor.shape() {
             return Err(PyRuntimeError::new_err(format!(
                 "load_training: parameter '{name}' shape mismatch"
             )));
         }
-        py_param
-            .inner
-            .set_value(tensor.to(py_param.inner.value().device()));
     }
 
-    for (name, buffer) in model.named_buffers(py)? {
+    for (name, buffer) in &buffers {
         let key = format!("buffer/{name}");
         if let Some(tensor) = saved.get(&key) {
             if buffer.inner.shape() != tensor.shape() {
@@ -166,6 +174,38 @@ pub fn load_training_py(
                     "load_training: buffer '{name}' shape mismatch"
                 )));
             }
+        }
+    }
+
+    let kind = optimizer_kind(optimizer)?;
+    let expected_optimizer_key = format!("meta/optimizer/{kind}");
+    if !saved.contains_key(&expected_optimizer_key) {
+        return Err(PyRuntimeError::new_err(format!(
+            "load_training: checkpoint optimizer does not match {kind}"
+        )));
+    }
+    let step = load_counter(&saved, "meta/step_exact", "meta/step")?;
+    let optimizer_steps = load_counter(&saved, "meta/optim_steps_exact", "meta/optim_steps")?;
+    let mut state = OptimizerState::new(optimizer_steps);
+    for (name, tensor) in &saved {
+        if let Some(slot) = name.strip_prefix("optim/") {
+            state.tensors.insert(slot.to_string(), tensor.clone());
+        }
+    }
+
+    // Restore optimizer state only after all checkpoint/model validation passed.
+    restore_optimizer_state(optimizer, state)?;
+
+    for (name, p) in params.iter() {
+        let tensor = &saved[&format!("param/{name}")];
+        let py_param = p.borrow(py);
+        py_param
+            .inner
+            .set_value(tensor.to(py_param.inner.value().device()));
+    }
+    for (name, buffer) in buffers {
+        let key = format!("buffer/{name}");
+        if let Some(tensor) = saved.get(&key) {
             model.set_named_buffer(
                 py,
                 &name,
@@ -176,23 +216,7 @@ pub fn load_training_py(
         }
     }
 
-    let expected_optimizer_key = format!("meta/optimizer/{}", optimizer_kind(optimizer)?);
-    if !saved.contains_key(&expected_optimizer_key) {
-        return Err(PyRuntimeError::new_err(format!(
-            "load_training: checkpoint optimizer does not match {}",
-            optimizer_kind(optimizer)?
-        )));
-    }
-    let optimizer_steps = load_counter(&saved, "meta/optim_steps_exact", "meta/optim_steps")?;
-    let mut state = OptimizerState::new(optimizer_steps);
-    for (name, tensor) in &saved {
-        if let Some(slot) = name.strip_prefix("optim/") {
-            state.tensors.insert(slot.to_string(), tensor.clone());
-        }
-    }
-    restore_optimizer_state(optimizer, state)?;
-
-    load_counter(&saved, "meta/step_exact", "meta/step")
+    Ok(step)
 }
 
 /// Identify the concrete optimizer type so incompatible state cannot be loaded silently.
@@ -340,6 +364,28 @@ pub fn load_safetensors_py(
 
     let params = model.named_parameters(py)?;
     let buffers = model.named_buffers(py)?;
+
+    // Validate all matched tensors first so a late mismatch cannot partially
+    // overwrite earlier parameters or buffers.
+    for (name, p) in &params {
+        if let Some(tensor) = saved.get(name) {
+            if p.borrow(py).inner.shape() != tensor.shape() {
+                return Err(PyRuntimeError::new_err(format!(
+                    "load_safetensors: parameter '{name}' shape mismatch"
+                )));
+            }
+        }
+    }
+    for (name, buffer) in &buffers {
+        if let Some(tensor) = saved.get(name) {
+            if buffer.inner.shape() != tensor.shape() {
+                return Err(PyRuntimeError::new_err(format!(
+                    "load_safetensors: buffer '{name}' shape mismatch"
+                )));
+            }
+        }
+    }
+
     let mut loaded = Vec::new();
     let mut missing = Vec::new();
     let mut model_keys = HashSet::new();
@@ -406,6 +452,29 @@ pub fn load_safetensors_renamed_py(
 
     let params = model.named_parameters(py)?;
     let buffers = model.named_buffers(py)?;
+
+    // Validate the complete rename mapping before applying any values.
+    for (name, p) in &params {
+        let file_key = rename_map.get(name).map_or(name.as_str(), String::as_str);
+        if let Some(tensor) = saved.get(file_key) {
+            if p.borrow(py).inner.shape() != tensor.shape() {
+                return Err(PyRuntimeError::new_err(format!(
+                    "load_safetensors_renamed: parameter '{name}' shape mismatch"
+                )));
+            }
+        }
+    }
+    for (name, buffer) in &buffers {
+        let file_key = rename_map.get(name).map_or(name.as_str(), String::as_str);
+        if let Some(tensor) = saved.get(file_key) {
+            if buffer.inner.shape() != tensor.shape() {
+                return Err(PyRuntimeError::new_err(format!(
+                    "load_safetensors_renamed: buffer '{name}' shape mismatch"
+                )));
+            }
+        }
+    }
+
     let mut loaded = Vec::new();
     let mut missing = Vec::new();
     let mut used_file_keys: HashSet<String> = HashSet::new();

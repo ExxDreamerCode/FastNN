@@ -245,7 +245,10 @@ fn parse_file(bytes: &[u8]) -> Result<(Vec<Entry>, &[u8])> {
                 entry.name
             )));
         }
-        if end - start != numel * entry.dtype.bytes() {
+        let expected_bytes = numel
+            .checked_mul(entry.dtype.bytes())
+            .ok_or_else(|| bad(format!("'{}' has an overflowing byte size", entry.name)))?;
+        if end - start != expected_bytes {
             return Err(bad(format!(
                 "'{}' claims {:?} ({numel} values) but spans {} bytes",
                 entry.name,
@@ -253,6 +256,26 @@ fn parse_file(bytes: &[u8]) -> Result<(Vec<Entry>, &[u8])> {
                 end - start
             )));
         }
+    }
+
+    // Safetensors data ranges must cover the data section exactly once. Reject
+    // gaps, overlaps, and trailing bytes rather than accepting aliased tensors.
+    let mut ranges: Vec<(usize, usize, &str)> = entries
+        .iter()
+        .map(|entry| (entry.offsets.0, entry.offsets.1, entry.name.as_str()))
+        .collect();
+    ranges.sort_unstable_by_key(|range| (range.0, range.1));
+    let mut expected_start = 0usize;
+    for (start, end, name) in ranges {
+        if start != expected_start {
+            return Err(bad(format!(
+                "'{name}' has non-contiguous or overlapping data offsets"
+            )));
+        }
+        expected_start = end;
+    }
+    if expected_start != data.len() {
+        return Err(bad("data section contains unreferenced trailing bytes"));
     }
     Ok((entries, data))
 }

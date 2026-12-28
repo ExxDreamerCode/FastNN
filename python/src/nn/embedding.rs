@@ -49,6 +49,12 @@ impl Embedding {
 
     /// Look up a flat list of ids, giving `[ids.len(), dim]`.
     pub fn lookup(&self, ids: Vec<usize>) -> PyResult<Tensor> {
+        if let Some(&id) = ids.iter().find(|&&id| id >= self.inner.vocab()) {
+            return Err(PyValueError::new_err(format!(
+                "embedding id must be in [0, {}), got {id}",
+                self.inner.vocab()
+            )));
+        }
         Ok(Tensor {
             inner: self.inner.lookup(&ids),
         })

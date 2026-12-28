@@ -58,6 +58,34 @@ pub fn load(py: Python, model: &Sequential, path: &str) -> PyResult<()> {
     let saved =
         load_tensors(path).map_err(|e| PyRuntimeError::new_err(format!("load failed: {e}")))?;
     let params = model.named_parameters(py)?;
+    let buffers = model.named_buffers(py)?;
+
+    // Validate the whole checkpoint before changing any model state.
+    for (index, (name, p)) in params.iter().enumerate() {
+        let tensor = saved
+            .get(name)
+            .or_else(|| saved.get(&index.to_string()))
+            .ok_or_else(|| {
+                PyRuntimeError::new_err(format!(
+                    "load failed: checkpoint has no parameter '{name}' (legacy key '{index}')"
+                ))
+            })?;
+        if p.borrow(py).inner.shape() != tensor.shape() {
+            return Err(PyRuntimeError::new_err(format!(
+                "load failed: parameter '{name}' shape mismatch"
+            )));
+        }
+    }
+    for (name, buffer) in &buffers {
+        if let Some(tensor) = saved.get(name) {
+            if buffer.inner.shape() != tensor.shape() {
+                return Err(PyRuntimeError::new_err(format!(
+                    "load failed: buffer '{name}' shape mismatch"
+                )));
+            }
+        }
+    }
+
     for (index, (name, p)) in params.iter().enumerate() {
         // Older Python checkpoints used flat numeric keys ("0", "1", ...)
         // before parameters were given layer-scoped names ("0.0", "0.1", ...).
@@ -82,13 +110,8 @@ pub fn load(py: Python, model: &Sequential, path: &str) -> PyResult<()> {
 
     // Buffers were not present in older checkpoints; preserve their initialized
     // values when loading those files, but restore them whenever they exist.
-    for (name, buffer) in model.named_buffers(py)? {
+    for (name, buffer) in buffers {
         if let Some(tensor) = saved.get(&name) {
-            if buffer.inner.shape() != tensor.shape() {
-                return Err(PyRuntimeError::new_err(format!(
-                    "load failed: buffer '{name}' shape mismatch"
-                )));
-            }
             let device = buffer.inner.device();
             // Buffers are exposed as detached tensors; the BatchNorm layer owns
             // the shared Rust Buffer and will receive this through its setter.

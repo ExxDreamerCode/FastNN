@@ -36,6 +36,11 @@ pub struct TensorDataset {
 impl TensorDataset {
     #[new]
     pub fn new(inputs: &Tensor, targets: &Tensor) -> PyResult<Self> {
+        if inputs.inner.ndim() == 0 || targets.inner.ndim() == 0 {
+            return Err(PyValueError::new_err(
+                "TensorDataset inputs and targets must have a batch dimension",
+            ));
+        }
         if inputs.inner.dim(0) != targets.inner.dim(0) {
             return Err(PyValueError::new_err(format!(
                 "TensorDataset: {} inputs but {} targets",
@@ -60,8 +65,12 @@ impl TensorDataset {
         }
         let indices = [index];
         Ok((
-            Tensor { inner: gather_rows(&self.inner, &indices) },
-            Tensor { inner: gather_rows(&self.targets, &indices) },
+            Tensor {
+                inner: gather_rows(&self.inner, &indices),
+            },
+            Tensor {
+                inner: gather_rows(&self.targets, &indices),
+            },
         ))
     }
 
@@ -137,6 +146,11 @@ pub struct DataLoader {
 impl DataLoader {
     #[new]
     pub fn new(inputs: &Tensor, targets: &Tensor, batch_size: usize) -> PyResult<Self> {
+        if inputs.inner.ndim() == 0 || targets.inner.ndim() == 0 {
+            return Err(PyValueError::new_err(
+                "inputs and targets must have a batch dimension",
+            ));
+        }
         if inputs.inner.dim(0) != targets.inner.dim(0) {
             return Err(PyValueError::new_err(
                 "inputs and targets must have same first dim",
