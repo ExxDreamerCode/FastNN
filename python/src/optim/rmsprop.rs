@@ -10,6 +10,7 @@ use ::fastnn::optim::{Optimizer, RMSprop as RustRMSprop};
 #[pyclass]
 pub struct RMSprop {
     pub(crate) inner: RustRMSprop,
+    pub(crate) config: Vec<f32>,
 }
 
 #[pymethods]
@@ -38,7 +39,10 @@ impl RMSprop {
         if centered {
             opt = opt.centered();
         }
-        Ok(Self { inner: opt })
+        Ok(Self {
+            inner: opt,
+            config: vec![alpha, eps, momentum, centered as u8 as f32],
+        })
     }
 
     /// Discard all accumulated gradients.

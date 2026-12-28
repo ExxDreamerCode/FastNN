@@ -106,7 +106,19 @@ pub fn save_training_py(
         tensors.insert(format!("buffer/{name}"), buffer.inner.cpu());
     }
     let optimizer_kind = optimizer_kind(optimizer)?;
+    let optimizer_lr = optimizer_lr(optimizer)?;
     let state = optimizer_state(optimizer)?;
+    tensors.insert(
+        "meta/optimizer/lr".to_string(),
+        RustTensor::from_vec(vec![optimizer_lr], &[1]),
+    );
+    let optimizer_config = optimizer_config(optimizer)?;
+    if !optimizer_config.is_empty() {
+        tensors.insert(
+            "meta/optimizer/config".to_string(),
+            RustTensor::from_vec(optimizer_config.clone(), &[optimizer_config.len()]),
+        );
+    }
     tensors.insert(
         format!("meta/optimizer/{optimizer_kind}"),
         RustTensor::from_vec(vec![1.0], &[1]),
@@ -131,7 +143,8 @@ pub fn save_training_py(
         .map_err(|e| PyRuntimeError::new_err(format!("save_training failed: {e}")))
 }
 
-/// Restore model weights, persistent buffers, optimizer state, and step.
+/// Restore model weights, persistent buffers, optimizer state, optimizer LR, and step.
+/// Constructor-time optimizer hyperparameters must match the checkpoint.
 /// Returns the step the run stopped at (0 if not present).
 #[pyfunction]
 pub fn load_training_py(
@@ -188,6 +201,33 @@ pub fn load_training_py(
     }
     let step = load_counter(&saved, "meta/step_exact", "meta/step")?;
     let optimizer_steps = load_counter(&saved, "meta/optim_steps_exact", "meta/optim_steps")?;
+    // Older checkpoints predate optimizer LR persistence; keep the caller's
+    // configured LR when loading those files.
+    let restored_lr = match saved.get("meta/optimizer/lr") {
+        Some(tensor) => {
+            if tensor.shape() != [1] {
+                return Err(PyRuntimeError::new_err(
+                    "load_training: optimizer learning rate must contain exactly one value",
+                ));
+            }
+            let lr = tensor.to_vec()[0];
+            if !lr.is_finite() {
+                return Err(PyRuntimeError::new_err(
+                    "load_training: optimizer learning rate must be finite",
+                ));
+            }
+            Some(lr)
+        }
+        None => None,
+    };
+    let expected_config = optimizer_config(optimizer)?;
+    if let Some(tensor) = saved.get("meta/optimizer/config") {
+        if tensor.shape() != [expected_config.len()] || tensor.to_vec() != expected_config {
+            return Err(PyRuntimeError::new_err(
+                "load_training: optimizer hyperparameters do not match the checkpoint",
+            ));
+        }
+    }
     validate_optimizer_state_shapes(py, optimizer, &saved, &kind)?;
     let lookahead_state = validate_lookahead_state(optimizer, &saved)?;
     let mut state = OptimizerState::new(optimizer_steps);
@@ -199,6 +239,9 @@ pub fn load_training_py(
 
     // Restore optimizer state only after all checkpoint/model validation passed.
     restore_optimizer_state(optimizer, state)?;
+    if let Some(lr) = restored_lr {
+        set_optimizer_lr(optimizer, lr)?;
+    }
     restore_lookahead_state(optimizer, lookahead_state)?;
 
     for (name, p) in params.iter() {
@@ -293,6 +336,119 @@ fn optimizer_state(optimizer: &Bound<'_, PyAny>) -> PyResult<OptimizerState> {
     }
     Err(pyo3::exceptions::PyTypeError::new_err(
         "unsupported optimizer for save_training",
+    ))
+}
+
+/// Read the effective learning rate, unwrapping optimizer decorators.
+fn optimizer_lr(optimizer: &Bound<'_, PyAny>) -> PyResult<f32> {
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Lookahead>>() {
+        let py = optimizer.py();
+        let inner = opt.inner.clone_ref(py);
+        return optimizer_lr(inner.bind(py));
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Adam>>() {
+        return Ok(opt.inner.lr());
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, AdamW>>() {
+        return Ok(opt.inner.lr());
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, SGD>>() {
+        return Ok(opt.inner.lr());
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, RMSprop>>() {
+        return Ok(opt.inner.lr());
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Adagrad>>() {
+        return Ok(opt.inner.lr());
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Adadelta>>() {
+        return Ok(opt.inner.lr());
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, RAdam>>() {
+        return Ok(opt.inner.lr());
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Lion>>() {
+        return Ok(opt.inner.lr());
+    }
+    Err(pyo3::exceptions::PyTypeError::new_err(
+        "unsupported optimizer for training checkpoints",
+    ))
+}
+
+/// Restore the saved learning rate, unwrapping optimizer decorators.
+fn set_optimizer_lr(optimizer: &Bound<'_, PyAny>, lr: f32) -> PyResult<()> {
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Lookahead>>() {
+        let py = optimizer.py();
+        let inner = opt.inner.clone_ref(py);
+        return set_optimizer_lr(inner.bind(py), lr);
+    }
+    if let Ok(mut opt) = optimizer.extract::<PyRefMut<'_, Adam>>() {
+        opt.inner.set_lr(lr);
+        return Ok(());
+    }
+    if let Ok(mut opt) = optimizer.extract::<PyRefMut<'_, AdamW>>() {
+        opt.inner.set_lr(lr);
+        return Ok(());
+    }
+    if let Ok(mut opt) = optimizer.extract::<PyRefMut<'_, SGD>>() {
+        opt.inner.set_lr(lr);
+        return Ok(());
+    }
+    if let Ok(mut opt) = optimizer.extract::<PyRefMut<'_, RMSprop>>() {
+        opt.inner.set_lr(lr);
+        return Ok(());
+    }
+    if let Ok(mut opt) = optimizer.extract::<PyRefMut<'_, Adagrad>>() {
+        opt.inner.set_lr(lr);
+        return Ok(());
+    }
+    if let Ok(mut opt) = optimizer.extract::<PyRefMut<'_, Adadelta>>() {
+        opt.inner.set_lr(lr);
+        return Ok(());
+    }
+    if let Ok(mut opt) = optimizer.extract::<PyRefMut<'_, RAdam>>() {
+        opt.inner.set_lr(lr);
+        return Ok(());
+    }
+    if let Ok(mut opt) = optimizer.extract::<PyRefMut<'_, Lion>>() {
+        opt.inner.set_lr(lr);
+        return Ok(());
+    }
+    Err(pyo3::exceptions::PyTypeError::new_err(
+        "unsupported optimizer for training checkpoints",
+    ))
+}
+
+/// Return constructor-time hyperparameters that cannot be changed after creation.
+fn optimizer_config(optimizer: &Bound<'_, PyAny>) -> PyResult<Vec<f32>> {
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Lookahead>>() {
+        let py = optimizer.py();
+        let inner = opt.inner.clone_ref(py);
+        return optimizer_config(inner.bind(py));
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, AdamW>>() {
+        return Ok(opt.config.clone());
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, SGD>>() {
+        return Ok(opt.config.clone());
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, RMSprop>>() {
+        return Ok(opt.config.clone());
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Adagrad>>() {
+        return Ok(opt.config.clone());
+    }
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Adadelta>>() {
+        return Ok(opt.config.clone());
+    }
+    if optimizer.extract::<PyRef<'_, Adam>>().is_ok()
+        || optimizer.extract::<PyRef<'_, RAdam>>().is_ok()
+        || optimizer.extract::<PyRef<'_, Lion>>().is_ok()
+    {
+        return Ok(Vec::new());
+    }
+    Err(pyo3::exceptions::PyTypeError::new_err(
+        "unsupported optimizer for training checkpoints",
     ))
 }
 

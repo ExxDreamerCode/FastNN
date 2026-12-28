@@ -1148,3 +1148,44 @@ def test_load_training_rejects_optimizer_state_shape_mismatch(tmp_path):
         fn.load_training_py(target, optimizer, path)
 
     assert [param.value().to_vec() for param in target.parameters()] == before
+
+
+def test_training_checkpoint_restores_optimizer_learning_rate(tmp_path):
+    path = str(tmp_path / "optimizer-lr.fdl")
+    source = _make_model()
+    optimizer = fn.Adam(source.parameters(), lr=0.001)
+    optimizer.set_lr(0.025)
+    fn.save_training_py(source, optimizer, 12, path)
+
+    restored_model = _make_model()
+    restored_optimizer = fn.Adam(restored_model.parameters(), lr=0.5)
+    assert fn.load_training_py(restored_model, restored_optimizer, path) == 12
+    assert restored_optimizer.lr() == pytest.approx(0.025)
+
+
+def test_training_checkpoint_restores_lookahead_inner_learning_rate(tmp_path):
+    path = str(tmp_path / "lookahead-lr.fdl")
+    source = _make_model()
+    optimizer = fn.Lookahead(fn.Adam(source.parameters(), lr=0.001), k=3, alpha=0.5)
+    optimizer.set_lr(0.025)
+    fn.save_training_py(source, optimizer, 12, path)
+
+    restored_model = _make_model()
+    restored_optimizer = fn.Lookahead(fn.Adam(restored_model.parameters(), lr=0.5), k=3, alpha=0.5)
+    assert fn.load_training_py(restored_model, restored_optimizer, path) == 12
+    assert restored_optimizer.lr() == pytest.approx(0.025)
+
+
+def test_load_training_rejects_different_optimizer_hyperparameters(tmp_path):
+    path = str(tmp_path / "optimizer-config.fdl")
+    source = _make_model()
+    source_optimizer = fn.AdamW(source.parameters(), 0.001, 0.8, 0.95, 1e-6, 0.03)
+    fn.save_training_py(source, source_optimizer, 9, path)
+
+    target = _make_model()
+    before = [param.value().to_vec() for param in target.parameters()]
+    incompatible_optimizer = fn.AdamW(target.parameters(), 0.5, 0.8, 0.95, 1e-6, 0.01)
+    with pytest.raises(RuntimeError, match="hyperparameters do not match"):
+        fn.load_training_py(target, incompatible_optimizer, path)
+
+    assert [param.value().to_vec() for param in target.parameters()] == before

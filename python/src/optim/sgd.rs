@@ -10,6 +10,7 @@ use ::fastnn::optim::{Optimizer, SGD as RustSGD};
 #[pyclass]
 pub struct SGD {
     pub(crate) inner: RustSGD,
+    pub(crate) config: Vec<f32>,
 }
 
 #[pymethods]
@@ -39,7 +40,10 @@ impl SGD {
         if nesterov {
             opt = opt.nesterov(true);
         }
-        Ok(Self { inner: opt })
+        Ok(Self {
+            inner: opt,
+            config: vec![momentum, dampening, weight_decay, nesterov as u8 as f32],
+        })
     }
 
     /// Discard all accumulated gradients.

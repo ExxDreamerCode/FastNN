@@ -10,6 +10,7 @@ use ::fastnn::optim::{AdamW as RustAdamW, Optimizer};
 #[pyclass]
 pub struct AdamW {
     pub(crate) inner: RustAdamW,
+    pub(crate) config: Vec<f32>,
 }
 
 #[pymethods]
@@ -35,7 +36,10 @@ impl AdamW {
             .betas(beta1, beta2)
             .eps(eps)
             .weight_decay(weight_decay);
-        Ok(Self { inner: opt })
+        Ok(Self {
+            inner: opt,
+            config: vec![beta1, beta2, eps, weight_decay],
+        })
     }
 
     /// Discard all accumulated gradients.

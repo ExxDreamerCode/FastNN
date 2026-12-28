@@ -10,6 +10,7 @@ use ::fastnn::optim::{Adadelta as RustAdadelta, Adagrad as RustAdagrad, Optimize
 #[pyclass]
 pub struct Adagrad {
     pub(crate) inner: RustAdagrad,
+    pub(crate) config: Vec<f32>,
 }
 
 #[pymethods]
@@ -24,7 +25,10 @@ impl Adagrad {
             })
             .collect();
         let opt = RustAdagrad::new(inner_params, lr).eps(eps);
-        Ok(Self { inner: opt })
+        Ok(Self {
+            inner: opt,
+            config: vec![eps],
+        })
     }
 
     pub fn zero_grad(&self) {
@@ -66,6 +70,7 @@ impl Adagrad {
 #[pyclass]
 pub struct Adadelta {
     pub(crate) inner: RustAdadelta,
+    pub(crate) config: Vec<f32>,
 }
 
 #[pymethods]
@@ -81,7 +86,10 @@ impl Adadelta {
             .collect();
         let mut opt = RustAdadelta::new(inner_params).rho(rho).eps(eps);
         opt.set_lr(lr);
-        Ok(Self { inner: opt })
+        Ok(Self {
+            inner: opt,
+            config: vec![rho, eps],
+        })
     }
 
     pub fn zero_grad(&self) {
