@@ -70,9 +70,7 @@ impl Conv1d {
     pub fn to(&self, device: &str) -> PyResult<()> {
         use crate::tensor::parse_device;
         let dev = parse_device(device)?;
-        for (_, p) in self.inner.named_parameters() {
-            p.set_value(p.value().to(dev));
-        }
+        self.inner.to_device(dev);
         Ok(())
     }
 

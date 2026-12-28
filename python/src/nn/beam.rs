@@ -52,15 +52,23 @@ impl BeamSearch {
         max_tokens: usize,
         step: Py<PyAny>,
     ) -> PyResult<Vec<usize>> {
-        let step_closure = move |ids: &[usize]| -> Vec<f32> {
-            let logits: Vec<f32> = step
-                .call1(py, (ids.to_vec(),))
-                .and_then(|o| o.extract(py))
-                .expect("beam search step callback failed: expected step(ids) -> list[float]");
-            logits
+        // The core callback is infallible; retain the original Python exception
+        // and propagate it after decode returns instead of converting it to a panic.
+        let mut callback_error = None;
+        let step_closure = |ids: &[usize]| -> Vec<f32> {
+            match step.call1(py, (ids.to_vec(),)).and_then(|o| o.extract(py)) {
+                Ok(logits) => logits,
+                Err(error) => {
+                    callback_error = Some(error);
+                    Vec::new()
+                }
+            }
         };
         let result = self.inner.decode(&start, max_tokens, step_closure);
-        Ok(result)
+        match callback_error {
+            Some(error) => Err(error),
+            None => Ok(result),
+        }
     }
 
     fn __repr__(&self) -> String {

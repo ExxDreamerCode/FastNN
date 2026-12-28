@@ -38,7 +38,7 @@ impl Sampler {
 
     /// Below 1.0 sharpens, above flattens, 0.0 is greedy.
     pub fn temperature(&mut self, temperature: f32) -> PyResult<()> {
-        if temperature < 0.0 {
+        if !temperature.is_finite() || temperature < 0.0 {
             return Err(PyValueError::new_err(format!(
                 "temperature must be >= 0, got {temperature}"
             )));
@@ -60,7 +60,7 @@ impl Sampler {
 
     /// Keep the smallest set whose probabilities sum to `p`.
     pub fn top_p(&mut self, p: f32) -> PyResult<()> {
-        if p <= 0.0 || p > 1.0 {
+        if !p.is_finite() || p <= 0.0 || p > 1.0 {
             return Err(PyValueError::new_err(format!(
                 "top_p must be in (0, 1], got {p}"
             )));
@@ -72,7 +72,7 @@ impl Sampler {
 
     /// Discourage tokens already seen. 1.0 is off.
     pub fn repetition_penalty(&mut self, penalty: f32) -> PyResult<()> {
-        if penalty < 1.0 {
+        if !penalty.is_finite() || penalty < 1.0 {
             return Err(PyValueError::new_err(format!(
                 "repetition_penalty must be >= 1, got {penalty}"
             )));
