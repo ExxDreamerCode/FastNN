@@ -117,12 +117,42 @@ impl TensorDataset {
 /// One batch.
 #[pyclass]
 pub struct Batch {
-    pub inputs: Tensor,
-    pub targets: Tensor,
+    inputs: Tensor,
+    targets: Tensor,
 }
 
 #[pymethods]
 impl Batch {
+    #[new]
+    pub fn new(inputs: PyRef<'_, Tensor>, targets: PyRef<'_, Tensor>) -> PyResult<Self> {
+        if inputs.inner.ndim() == 0 || targets.inner.ndim() == 0 {
+            return Err(PyValueError::new_err(
+                "Batch inputs and targets must have a batch dimension",
+            ));
+        }
+        if inputs.inner.dim(0) != targets.inner.dim(0) {
+            return Err(PyValueError::new_err(format!(
+                "Batch: {} inputs but {} targets",
+                inputs.inner.dim(0),
+                targets.inner.dim(0)
+            )));
+        }
+        Ok(Self {
+            inputs: (*inputs).clone(),
+            targets: (*targets).clone(),
+        })
+    }
+
+    #[getter]
+    pub fn inputs(&self) -> Tensor {
+        self.inputs.clone()
+    }
+
+    #[getter]
+    pub fn targets(&self) -> Tensor {
+        self.targets.clone()
+    }
+
     /// Items in this batch.
     pub fn len(&self) -> usize {
         self.inputs.inner.dim(0)
@@ -133,12 +163,31 @@ impl Batch {
     }
 
     /// Targets as class indices.
-    pub fn labels(&self) -> Vec<usize> {
+    pub fn labels(&self) -> PyResult<Vec<usize>> {
+        if self.targets.inner.numel() != self.len() {
+            return Err(PyValueError::new_err(format!(
+                "batch labels require exactly one target value per sample, got {} values for {} samples",
+                self.targets.inner.numel(),
+                self.len()
+            )));
+        }
         self.targets
             .inner
             .to_vec()
             .into_iter()
-            .map(|v| v as usize)
+            .enumerate()
+            .map(|(index, value)| {
+                if !value.is_finite()
+                    || value < 0.0
+                    || value.fract() != 0.0
+                    || value as f64 >= usize::MAX as f64
+                {
+                    return Err(PyValueError::new_err(format!(
+                        "batch label at index {index} must be a non-negative integer, got {value}"
+                    )));
+                }
+                Ok(value as usize)
+            })
             .collect()
     }
 }

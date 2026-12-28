@@ -1036,6 +1036,7 @@ def test_safetensors_load_shape_error_does_not_partially_mutate_model(tmp_path):
     after = [param.value().to_vec() for param in target.parameters()]
     assert after == before
 
+
 def test_tensor_dataset_get_drops_batch_dimension():
     dataset = fn.TensorDataset(
         fn.Tensor([float(i) for i in range(24)], [2, 3, 4]),
@@ -1062,7 +1063,7 @@ def test_dataloader_iter_is_lazy_and_reiterable():
     assert first_y.to_vec() == [0.0, 1.0, 2.0, 3.0]
     remaining = list(epoch)
     assert [len(x.to_vec()) for x, _ in remaining] == [4, 2]
-    assert list(loader.iter())[0][0].to_vec() == [0.0, 1.0, 2.0, 3.0]
+    assert next(iter(loader.iter()))[0].to_vec() == [0.0, 1.0, 2.0, 3.0]
 
 
 def test_lookahead_exposes_inner_parameters_and_roundtrips_checkpoint(tmp_path):
@@ -1098,3 +1099,26 @@ def test_lookahead_exposes_inner_parameters_and_roundtrips_checkpoint(tmp_path):
         current_optimizer.step()
     for original, restored in zip(model.parameters(), restored_model.parameters()):
         assert original.value().to_vec() == restored.value().to_vec()
+
+
+def test_batch_exposes_tensors_and_validates_labels():
+    inputs = fn.Tensor([1.0, 2.0, 3.0, 4.0], [2, 2])
+    targets = fn.Tensor([0.0, 1.0], [2, 1])
+    batch = fn.Batch(inputs, targets)
+
+    assert batch.inputs.shape() == [2, 2]
+    assert batch.targets.shape() == [2, 1]
+    assert batch.len() == 2
+    assert batch.labels() == [0, 1]
+
+    for invalid in (-1.0, 1.5, float("nan"), float("inf")):
+        bad_batch = fn.Batch(inputs, fn.Tensor([invalid, 0.0], [2, 1]))
+        with pytest.raises(ValueError, match="batch label"):
+            bad_batch.labels()
+
+
+def test_batch_rejects_incompatible_batch_dimensions():
+    inputs = fn.Tensor([1.0, 2.0], [2, 1])
+    targets = fn.Tensor([0.0, 1.0, 2.0], [3, 1])
+    with pytest.raises(ValueError, match="Batch:"):
+        fn.Batch(inputs, targets)
