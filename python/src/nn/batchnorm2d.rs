@@ -35,16 +35,63 @@ impl BatchNorm2d {
             .collect()
     }
 
-    pub fn train(&self) {}
+    /// Named learnable parameters, preserving the Rust layer's parameter names.
+    pub fn named_parameters(&self, py: Python) -> PyResult<Vec<(String, Py<Param>)>> {
+        self.inner
+            .named_parameters()
+            .into_iter()
+            .map(|(name, p)| Ok((name, Py::new(py, Param { inner: p })?)))
+            .collect()
+    }
 
-    pub fn eval(&self) {}
+    /// Restore one persistent running statistic from a checkpoint.
+    pub fn set_named_buffer(&self, name: &str, value: &Tensor) -> PyResult<()> {
+        let buffer = match name {
+            "running_mean" => &self.inner.running_mean,
+            "running_var" => &self.inner.running_var,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "unknown BatchNorm2d buffer '{name}'"
+                )));
+            }
+        };
+        if buffer.value().shape() != value.inner.shape() {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "BatchNorm2d buffer '{name}' shape mismatch"
+            )));
+        }
+        buffer.set_value(value.inner.clone());
+        Ok(())
+    }
+
+    /// Persistent running statistics used by evaluation and checkpoints.
+    pub fn named_buffers(&self) -> Vec<(String, Tensor)> {
+        self.inner
+            .named_buffers()
+            .into_iter()
+            .map(|(name, buffer)| {
+                (
+                    name,
+                    Tensor {
+                        inner: buffer.value(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    pub fn train(&self) {
+        self.inner.train();
+    }
+
+    pub fn eval(&self) {
+        self.inner.eval();
+    }
 
     pub fn to(&self, device: &str) -> PyResult<()> {
         use crate::tensor::parse_device;
         let dev = parse_device(device)?;
-        for (_, p) in self.inner.named_parameters() {
-            p.set_value(p.value().to(dev));
-        }
+        self.inner.to_device(dev);
         Ok(())
     }
 

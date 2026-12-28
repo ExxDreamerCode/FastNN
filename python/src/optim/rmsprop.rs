@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 
 use crate::param::Param;
 use ::fastnn::nn::param::Param as RustParam;
-use ::fastnn::optim::{RMSprop as RustRMSprop, Optimizer};
+use ::fastnn::optim::{Optimizer, RMSprop as RustRMSprop};
 
 /// RMSprop, optionally centered and with classical momentum.
 #[pyclass]

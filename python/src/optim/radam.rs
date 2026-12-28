@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 
 use crate::param::Param;
 use ::fastnn::nn::param::Param as RustParam;
-use ::fastnn::optim::{RAdam as RustRAdam, Optimizer};
+use ::fastnn::optim::{Optimizer, RAdam as RustRAdam};
 
 /// Rectified Adam. A drop-in Adam that needs no warmup schedule.
 #[pyclass]

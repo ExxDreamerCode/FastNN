@@ -44,9 +44,7 @@ impl StepDecay {
     #[new]
     pub fn new(base: f32, every: usize, gamma: f32) -> PyResult<Self> {
         if every == 0 {
-            return Err(PyValueError::new_err(
-                "StepDecay: every must be > 0",
-            ));
+            return Err(PyValueError::new_err("StepDecay: every must be > 0"));
         }
         Ok(Self {
             inner: RustStepDecay::new(base, every, gamma),

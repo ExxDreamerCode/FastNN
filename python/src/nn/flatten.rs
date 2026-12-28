@@ -11,6 +11,12 @@ pub struct Flatten {
     pub(crate) inner: RustFlatten,
 }
 
+impl Default for Flatten {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[pymethods]
 impl Flatten {
     #[new]

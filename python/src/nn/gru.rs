@@ -24,11 +24,7 @@ impl GRU {
     /// Run over `[batch, sequence, input_size]`, returning `(output, h)`.
     /// `initial_h` is an optional `[batch, hidden_size]`.
     #[pyo3(signature = (x, initial_h=None))]
-    pub fn run(
-        &self,
-        x: &Tensor,
-        initial_h: Option<&Tensor>,
-    ) -> PyResult<(Tensor, Tensor)> {
+    pub fn run(&self, x: &Tensor, initial_h: Option<&Tensor>) -> PyResult<(Tensor, Tensor)> {
         let initial = initial_h.map(|h| &h.inner);
         let (out, h) = self.inner.run(&x.inner, initial);
         Ok((Tensor { inner: out }, Tensor { inner: h }))
@@ -47,6 +43,15 @@ impl GRU {
             .named_parameters()
             .into_iter()
             .map(|(_, p)| Py::new(py, Param { inner: p }))
+            .collect()
+    }
+
+    /// Named learnable parameters, preserving the Rust layer's parameter names.
+    pub fn named_parameters(&self, py: Python) -> PyResult<Vec<(String, Py<Param>)>> {
+        self.inner
+            .named_parameters()
+            .into_iter()
+            .map(|(name, p)| Ok((name, Py::new(py, Param { inner: p })?)))
             .collect()
     }
 

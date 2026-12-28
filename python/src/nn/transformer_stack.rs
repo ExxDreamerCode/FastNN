@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 use crate::nn::cache::StackCache;
 use crate::param::Param;
 use crate::tensor::Tensor;
-use ::fastnn::nn::{TransformerStack as RustTransformerStack, Module};
+use ::fastnn::nn::{Module, TransformerStack as RustTransformerStack};
 
 /// A stack of transformer blocks with a final LayerNorm.
 #[pyclass]
@@ -52,11 +52,7 @@ impl TransformerStack {
 
     /// Forward with optional key padding mask in every block.
     #[pyo3(signature = (x, key_mask=None))]
-    pub fn forward_masked(
-        &self,
-        x: &Tensor,
-        key_mask: Option<&Tensor>,
-    ) -> PyResult<Tensor> {
+    pub fn forward_masked(&self, x: &Tensor, key_mask: Option<&Tensor>) -> PyResult<Tensor> {
         let mask = key_mask.map(|m| &m.inner);
         Ok(Tensor {
             inner: self.inner.forward_masked(&x.inner, mask),
@@ -64,11 +60,7 @@ impl TransformerStack {
     }
 
     /// Forward through per-block KV caches.
-    pub fn forward_cached(
-        &self,
-        input: &Tensor,
-        cache: &mut StackCache,
-    ) -> PyResult<Tensor> {
+    pub fn forward_cached(&self, input: &Tensor, cache: &mut StackCache) -> PyResult<Tensor> {
         let out = self.inner.forward_cached(&input.inner, &mut cache.inner);
         Ok(Tensor { inner: out })
     }
@@ -86,6 +78,15 @@ impl TransformerStack {
             .named_parameters()
             .into_iter()
             .map(|(_, p)| Py::new(py, Param { inner: p }))
+            .collect()
+    }
+
+    /// Named learnable parameters, preserving the Rust module's parameter names.
+    pub fn named_parameters(&self, py: Python) -> PyResult<Vec<(String, Py<Param>)>> {
+        self.inner
+            .named_parameters()
+            .into_iter()
+            .map(|(name, p)| Ok((name, Py::new(py, Param { inner: p })?)))
             .collect()
     }
 

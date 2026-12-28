@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 
 use crate::param::Param;
 use crate::tensor::Tensor;
-use ::fastnn::nn::{RMSNorm as RustRMSNorm, Module};
+use ::fastnn::nn::{Module, RMSNorm as RustRMSNorm};
 
 /// Scale by the root-mean-square of each sample, with no mean subtraction.
 #[pyclass]
@@ -32,6 +32,15 @@ impl RMSNorm {
             .named_parameters()
             .into_iter()
             .map(|(_, p)| Py::new(py, Param { inner: p }))
+            .collect()
+    }
+
+    /// Named learnable parameters, preserving the Rust layer's parameter names.
+    pub fn named_parameters(&self, py: Python) -> PyResult<Vec<(String, Py<Param>)>> {
+        self.inner
+            .named_parameters()
+            .into_iter()
+            .map(|(name, p)| Ok((name, Py::new(py, Param { inner: p })?)))
             .collect()
     }
 

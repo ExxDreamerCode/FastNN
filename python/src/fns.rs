@@ -44,7 +44,10 @@ pub fn save(py: Python, model: &Sequential, path: &str) -> PyResult<()> {
     let mut tensors: BTreeMap<String, RustTensor> = BTreeMap::new();
     for (name, p) in params.iter() {
         let py_param = p.borrow(py);
-        tensors.insert(name.clone(), py_param.inner.value());
+        tensors.insert(name.clone(), py_param.inner.value().cpu());
+    }
+    for (name, buffer) in model.named_buffers(py)? {
+        tensors.insert(name, buffer.inner.cpu());
     }
     save_tensors(&tensors, path).map_err(|e| PyRuntimeError::new_err(format!("save failed: {e}")))
 }
@@ -55,15 +58,47 @@ pub fn load(py: Python, model: &Sequential, path: &str) -> PyResult<()> {
     let saved =
         load_tensors(path).map_err(|e| PyRuntimeError::new_err(format!("load failed: {e}")))?;
     let params = model.named_parameters(py)?;
-    for (name, p) in params.iter() {
-        if let Some(tensor) = saved.get(name) {
-            let py_param = p.borrow(py);
-            if py_param.inner.shape() != tensor.shape() {
-                return Err(PyRuntimeError::new_err(
-                    "load failed: parameter shape mismatch",
-                ));
+    for (index, (name, p)) in params.iter().enumerate() {
+        // Older Python checkpoints used flat numeric keys ("0", "1", ...)
+        // before parameters were given layer-scoped names ("0.0", "0.1", ...).
+        let tensor = saved
+            .get(name)
+            .or_else(|| saved.get(&index.to_string()))
+            .ok_or_else(|| {
+                PyRuntimeError::new_err(format!(
+                    "load failed: checkpoint has no parameter '{name}' (legacy key '{index}')"
+                ))
+            })?;
+        let py_param = p.borrow(py);
+        if py_param.inner.shape() != tensor.shape() {
+            return Err(PyRuntimeError::new_err(format!(
+                "load failed: parameter '{name}' shape mismatch"
+            )));
+        }
+        py_param
+            .inner
+            .set_value(tensor.to(py_param.inner.value().device()));
+    }
+
+    // Buffers were not present in older checkpoints; preserve their initialized
+    // values when loading those files, but restore them whenever they exist.
+    for (name, buffer) in model.named_buffers(py)? {
+        if let Some(tensor) = saved.get(&name) {
+            if buffer.inner.shape() != tensor.shape() {
+                return Err(PyRuntimeError::new_err(format!(
+                    "load failed: buffer '{name}' shape mismatch"
+                )));
             }
-            py_param.inner.set_value(tensor.clone());
+            let device = buffer.inner.device();
+            // Buffers are exposed as detached tensors; the BatchNorm layer owns
+            // the shared Rust Buffer and will receive this through its setter.
+            model.set_named_buffer(
+                py,
+                &name,
+                &Tensor {
+                    inner: tensor.to(device),
+                },
+            )?;
         }
     }
     Ok(())

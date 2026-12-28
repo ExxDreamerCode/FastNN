@@ -3,7 +3,7 @@
 use pyo3::prelude::*;
 
 use crate::tensor::Tensor;
-use ::fastnn::nn::{Reshape as RustReshape, Module};
+use ::fastnn::nn::{Module, Reshape as RustReshape};
 
 /// Reshape to a fixed shape.
 #[pyclass]

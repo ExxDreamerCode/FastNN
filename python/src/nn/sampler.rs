@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 use std::mem;
 
 use crate::tensor::Tensor;
-use ::fastnn::nn::{Sampler as RustSampler};
+use ::fastnn::nn::Sampler as RustSampler;
 
 /// Turns logits into a token id: temperature, top-k, top-p, repetition penalty.
 #[pyclass]

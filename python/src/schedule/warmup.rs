@@ -20,7 +20,11 @@ impl Warmup {
 
     /// Learning rate at `step`.
     pub fn lr_at(&self, py: Python, step: usize) -> PyResult<f32> {
-        let target: f32 = self.inner.bind(py).call_method1("lr_at", (step,))?.extract()?;
+        let target: f32 = self
+            .inner
+            .bind(py)
+            .call_method1("lr_at", (step,))?
+            .extract()?;
         if step < self.steps {
             Ok(target * (step + 1) as f32 / self.steps as f32)
         } else {

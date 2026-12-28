@@ -30,9 +30,22 @@ impl LSTM {
         initial_h: Option<&Tensor>,
         initial_c: Option<&Tensor>,
     ) -> PyResult<(Tensor, Tensor, Tensor)> {
+        let zero_state = |state: &Tensor| {
+            ::fastnn::tensor::Tensor::zeros(state.inner.shape()).to(state.inner.device())
+        };
+        let initial_h_zero;
+        let initial_c_zero;
         let initial = match (initial_h, initial_c) {
             (Some(h), Some(c)) => Some((&h.inner, &c.inner)),
-            _ => None,
+            (Some(h), None) => {
+                initial_c_zero = zero_state(h);
+                Some((&h.inner, &initial_c_zero))
+            }
+            (None, Some(c)) => {
+                initial_h_zero = zero_state(c);
+                Some((&initial_h_zero, &c.inner))
+            }
+            (None, None) => None,
         };
         let (out, h, c) = self.inner.run(&x.inner, initial);
         Ok((
@@ -55,6 +68,15 @@ impl LSTM {
             .named_parameters()
             .into_iter()
             .map(|(_, p)| Py::new(py, Param { inner: p }))
+            .collect()
+    }
+
+    /// Named learnable parameters, preserving the Rust layer's parameter names.
+    pub fn named_parameters(&self, py: Python) -> PyResult<Vec<(String, Py<Param>)>> {
+        self.inner
+            .named_parameters()
+            .into_iter()
+            .map(|(name, p)| Ok((name, Py::new(py, Param { inner: p })?)))
             .collect()
     }
 

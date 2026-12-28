@@ -24,19 +24,18 @@ pub use losses::{
     mse, nll, poisson_nll, smooth_l1,
 };
 pub use nn::{
-    accuracy, AdaptiveAvgPool2d, AvgPool2d, BatchNorm2d, BeamSearch, ConfusionMatrix, Conv1d,
-    Conv2d, ConvTranspose1d, ConvTranspose2d, Dropout, Embedding, Flatten, GELU, GRU, KvCache,
-    LSTM, LayerNorm, LeakyReLU, Linear, MaxPool2d, MultiHeadAttention,
-    PositionalEncoding, RMSNorm, ReLU, Reshape, Sampler, Sigmoid, SiLU, Softmax, StackCache, Tanh,
-    Sequential,
-    Transformer, TransformerBlock, TransformerDecoder, TransformerDecoderBlock, TransformerStack,
-    contrastive, cosine_embedding, info_nce, margin_ranking, triplet_margin, top_k_accuracy,
+    AdaptiveAvgPool2d, AvgPool2d, BatchNorm2d, BeamSearch, ConfusionMatrix, Conv1d, Conv2d,
+    ConvTranspose1d, ConvTranspose2d, Dropout, Embedding, Flatten, GELU, GRU, KvCache, LSTM,
+    LayerNorm, LeakyReLU, Linear, MaxPool2d, MultiHeadAttention, PositionalEncoding, RMSNorm, ReLU,
+    Reshape, Sampler, Sequential, SiLU, Sigmoid, Softmax, StackCache, Tanh, Transformer,
+    TransformerBlock, TransformerDecoder, TransformerDecoderBlock, TransformerStack, accuracy,
+    contrastive, cosine_embedding, info_nce, margin_ranking, top_k_accuracy, triplet_margin,
 };
-pub use optim::{Adam, AdamW, Adadelta, Adagrad, Ema, Lion, Lookahead, RAdam, RMSprop, SGD};
+pub use optim::{Adadelta, Adagrad, Adam, AdamW, Ema, Lion, Lookahead, RAdam, RMSprop, SGD};
 pub use param::Param;
 pub use schedule::{Constant, CosineAnnealing, OneCycle, StepDecay, Warmup};
 pub use serialize::{
-    load_safetensors_renamed_py, load_safetensors_py, load_training_py, save_safetensors_py,
+    load_safetensors_py, load_safetensors_renamed_py, load_training_py, save_safetensors_py,
     save_training_py,
 };
 pub use tensor::Tensor;

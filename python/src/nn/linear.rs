@@ -4,7 +4,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::param::Param;
-use crate::tensor::{parse_device, Tensor};
+use crate::tensor::{Tensor, parse_device};
 use ::fastnn::nn::{Linear as RustLinear, Module};
 
 /// Fully connected layer: `y = x · Wᵀ + b` over the last dimension.
@@ -48,6 +48,15 @@ impl Linear {
             .named_parameters()
             .into_iter()
             .map(|(_, p)| Py::new(py, Param { inner: p }))
+            .collect()
+    }
+
+    /// Named learnable parameters, preserving the Rust layer's parameter names.
+    pub fn named_parameters(&self, py: Python) -> PyResult<Vec<(String, Py<Param>)>> {
+        self.inner
+            .named_parameters()
+            .into_iter()
+            .map(|(name, p)| Ok((name, Py::new(py, Param { inner: p })?)))
             .collect()
     }
 

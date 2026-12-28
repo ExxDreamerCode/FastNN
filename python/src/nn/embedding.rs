@@ -24,16 +24,27 @@ impl Embedding {
 
     /// Look up embeddings for `x` of shape `[...]`, returning `[..., dim]`.
     pub fn forward(&self, x: &Tensor) -> PyResult<Tensor> {
-        let ids: Vec<usize> = x.inner.to_vec().into_iter().map(|v| v as usize).collect();
+        let ids: Vec<usize> = x
+            .inner
+            .to_vec()
+            .into_iter()
+            .map(|v| {
+                if !v.is_finite() || v < 0.0 || v.fract() != 0.0 || v >= self.inner.vocab() as f32 {
+                    return Err(PyValueError::new_err(format!(
+                        "embedding id must be an integer in [0, {}), got {v}",
+                        self.inner.vocab()
+                    )));
+                }
+                Ok(v as usize)
+            })
+            .collect::<PyResult<_>>()?;
         let mut shape: Vec<i64> = x.inner.shape().iter().map(|&d| d as i64).collect();
         shape.push(self.inner.dim() as i64);
         let result = self.inner.lookup(&ids);
         let reshaped = result
             .try_reshape(&shape)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok(Tensor {
-            inner: reshaped,
-        })
+        Ok(Tensor { inner: reshaped })
     }
 
     /// Look up a flat list of ids, giving `[ids.len(), dim]`.
@@ -48,6 +59,15 @@ impl Embedding {
             .named_parameters()
             .into_iter()
             .map(|(_, p)| Py::new(py, Param { inner: p }))
+            .collect()
+    }
+
+    /// Named learnable parameters, preserving the Rust layer's parameter names.
+    pub fn named_parameters(&self, py: Python) -> PyResult<Vec<(String, Py<Param>)>> {
+        self.inner
+            .named_parameters()
+            .into_iter()
+            .map(|(name, p)| Ok((name, Py::new(py, Param { inner: p })?)))
             .collect()
     }
 

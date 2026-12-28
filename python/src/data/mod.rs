@@ -7,6 +7,23 @@ use crate::tensor::Tensor;
 use ::fastnn::data::{Dataset, Mnist as RustMnist, Split as RustSplit};
 use ::fastnn::tensor::Tensor as RustTensor;
 
+// Gather only the requested rows, preserving dimensions after the batch axis.
+fn gather_rows(tensor: &RustTensor, indices: &[usize]) -> RustTensor {
+    let shape = tensor.shape();
+    let rows = shape[0];
+    let columns = tensor.numel() / rows;
+    let flat = tensor.reshape(&[rows as i64, columns as i64]);
+    let selected = flat.index_select(indices);
+
+    if shape.len() == 1 {
+        selected.reshape(&[indices.len() as i64])
+    } else {
+        let mut output_shape = vec![indices.len() as i64];
+        output_shape.extend(shape[1..].iter().map(|&dim| dim as i64));
+        selected.reshape(&output_shape)
+    }
+}
+
 /// A dataset holding inputs and targets as tensors.
 #[pyclass]
 pub struct TensorDataset {
@@ -36,6 +53,10 @@ impl TensorDataset {
     /// Number of items.
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Shape of one input, without batch dim.
@@ -71,6 +92,10 @@ impl Batch {
         self.inputs.inner.dim(0)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// Targets as class indices.
     pub fn labels(&self) -> Vec<usize> {
         self.targets
@@ -96,13 +121,11 @@ pub struct DataLoader {
 #[pymethods]
 impl DataLoader {
     #[new]
-    pub fn new(
-        inputs: &Tensor,
-        targets: &Tensor,
-        batch_size: usize,
-    ) -> PyResult<Self> {
+    pub fn new(inputs: &Tensor, targets: &Tensor, batch_size: usize) -> PyResult<Self> {
         if inputs.inner.dim(0) != targets.inner.dim(0) {
-            return Err(PyValueError::new_err("inputs and targets must have same first dim"));
+            return Err(PyValueError::new_err(
+                "inputs and targets must have same first dim",
+            ));
         }
         if batch_size == 0 {
             return Err(PyValueError::new_err("batch_size must be positive"));
@@ -141,9 +164,7 @@ impl DataLoader {
     pub fn iter<'py>(&self, _py: Python<'py>) -> PyResult<Vec<(Tensor, Tensor)>> {
         let mut order: Vec<usize> = (0..self.len).collect();
         if self.shuffle {
-            use rand::seq::SliceRandom;
-            let mut rng = rand::rng();
-            order.shuffle(&mut rng);
+            ::fastnn::rng::shuffle(&mut order);
         }
 
         let mut batches = Vec::new();
@@ -155,10 +176,18 @@ impl DataLoader {
                 break;
             }
 
-            let inputs_batch = self.inputs.narrow(0, pos, size);
-            let targets_batch = self.targets.narrow(0, pos, size);
+            let indices = &order[pos..pos + size];
+            let inputs_batch = gather_rows(&self.inputs, indices);
+            let targets_batch = gather_rows(&self.targets, indices);
 
-            batches.push((Tensor { inner: inputs_batch }, Tensor { inner: targets_batch }));
+            batches.push((
+                Tensor {
+                    inner: inputs_batch,
+                },
+                Tensor {
+                    inner: targets_batch,
+                },
+            ));
             pos += size;
         }
         Ok(batches)
@@ -211,11 +240,7 @@ impl Mnist {
         let dataset = RustMnist::load(rust_split)
             .map_err(|e| PyValueError::new_err(format!("MNIST load failed: {e}")))?;
         let images = dataset.images();
-        let labels: Vec<f32> = dataset
-            .labels()
-            .into_iter()
-            .map(|v| v as f32)
-            .collect();
+        let labels: Vec<f32> = dataset.labels().into_iter().map(|v| v as f32).collect();
         let targets = RustTensor::from_vec(labels, &[dataset.len(), 1]);
         Ok((Tensor { inner: images }, Tensor { inner: targets }))
     }

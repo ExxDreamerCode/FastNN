@@ -5,12 +5,12 @@ use std::panic;
 
 /// Run `fn` and surface any panic as a Python exception. Useful for wrapping
 /// forward/backward calls during debugging so a Rust panic becomes a Python
-/// traceback instead of aborting the interpreter. Does not scan gradients —
-/// for that, call the Rust-side [`fastnn::autograd::detect_anomaly`] directly.
+/// traceback instead of aborting the interpreter. Checks gradients for
+/// non-finite values during the wrapped forward/backward operation.
 #[pyfunction]
 pub fn detect_anomaly(py: Python, f: Py<pyo3::PyAny>) -> PyResult<()> {
     let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        f.call0(py)
+        ::fastnn::autograd::detect_anomaly(|| f.call0(py))
     }));
     match result {
         Ok(Ok(_)) => Ok(()),
@@ -34,11 +34,9 @@ pub fn detect_anomaly(py: Python, f: Py<pyo3::PyAny>) -> PyResult<()> {
     }
 }
 
-/// Run `fn` and return its result. A no-op placeholder — the Rust-side
-/// [`fastnn::autograd::no_grad`] must be called from Rust to actually disable
-/// graph construction.
+/// Run `fn` without building an autograd graph.
 #[pyfunction]
 pub fn no_grad(py: Python, f: Py<pyo3::PyAny>) -> PyResult<pyo3::PyObject> {
-    let result = f.call0(py)?;
+    let result = ::fastnn::autograd::no_grad(|| f.call0(py))?;
     Ok(result)
 }

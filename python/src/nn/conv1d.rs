@@ -29,12 +29,7 @@ impl Conv1d {
 
     /// Causal, length-preserving convolution: output `t` depends only on inputs `≤ t`.
     #[staticmethod]
-    pub fn causal(
-        in_channels: usize,
-        out_channels: usize,
-        kernel: usize,
-        dilation: usize,
-    ) -> Self {
+    pub fn causal(in_channels: usize, out_channels: usize, kernel: usize, dilation: usize) -> Self {
         Self {
             inner: RustConv1d::causal(in_channels, out_channels, kernel, dilation),
         }
@@ -53,6 +48,15 @@ impl Conv1d {
             .named_parameters()
             .into_iter()
             .map(|(_, p)| Py::new(py, Param { inner: p }))
+            .collect()
+    }
+
+    /// Named learnable parameters, preserving the Rust layer's parameter names.
+    pub fn named_parameters(&self, py: Python) -> PyResult<Vec<(String, Py<Param>)>> {
+        self.inner
+            .named_parameters()
+            .into_iter()
+            .map(|(name, p)| Ok((name, Py::new(py, Param { inner: p })?)))
             .collect()
     }
 

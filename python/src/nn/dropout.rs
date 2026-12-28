@@ -35,9 +35,13 @@ impl Dropout {
         Ok(Vec::new())
     }
 
-    pub fn train(&self) {}
+    pub fn train(&self) {
+        self.inner.train();
+    }
 
-    pub fn eval(&self) {}
+    pub fn eval(&self) {
+        self.inner.eval();
+    }
 
     pub fn to(&self, _device: &str) -> PyResult<()> {
         Ok(())

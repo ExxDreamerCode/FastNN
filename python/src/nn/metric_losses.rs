@@ -31,12 +31,7 @@ pub fn triplet_margin(
     margin: f32,
 ) -> PyResult<Tensor> {
     Ok(Tensor {
-        inner: rust_triplet_margin(
-            &anchor.inner,
-            &positive.inner,
-            &negative.inner,
-            margin,
-        ),
+        inner: rust_triplet_margin(&anchor.inner, &positive.inner, &negative.inner, margin),
     })
 }
 
@@ -55,12 +50,7 @@ pub fn margin_ranking(
 
 /// Contrastive pair loss.
 #[pyfunction]
-pub fn contrastive(
-    a: &Tensor,
-    b: &Tensor,
-    targets: Vec<f32>,
-    margin: f32,
-) -> PyResult<Tensor> {
+pub fn contrastive(a: &Tensor, b: &Tensor, targets: Vec<f32>, margin: f32) -> PyResult<Tensor> {
     Ok(Tensor {
         inner: rust_contrastive(&a.inner, &b.inner, &targets, margin),
     })

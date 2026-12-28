@@ -3,7 +3,7 @@
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use ::fastnn::nn::{BeamSearch as RustBeamSearch};
+use ::fastnn::nn::BeamSearch as RustBeamSearch;
 
 /// Beam search over any model that maps a sequence to next-token logits.
 ///
@@ -18,9 +18,7 @@ impl BeamSearch {
     #[new]
     pub fn new(width: usize) -> PyResult<Self> {
         if width == 0 {
-            return Err(PyValueError::new_err(
-                "beam width must be at least 1",
-            ));
+            return Err(PyValueError::new_err("beam width must be at least 1"));
         }
         Ok(Self {
             inner: RustBeamSearch::new(width),

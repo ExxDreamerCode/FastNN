@@ -105,11 +105,10 @@ pub fn smooth_l1(prediction: &Tensor, target: &Tensor) -> PyResult<Tensor> {
 /// Gaussian negative log-likelihood.
 #[pyfunction]
 pub fn gaussian_nll(mean: &Tensor, log_variance: &Tensor, target: &Tensor) -> PyResult<Tensor> {
-    if mean.inner.shape() != target.inner.shape() || mean.inner.shape() != log_variance.inner.shape()
+    if mean.inner.shape() != target.inner.shape()
+        || mean.inner.shape() != log_variance.inner.shape()
     {
-        return Err(PyValueError::new_err(
-            "gaussian_nll: shape mismatch",
-        ));
+        return Err(PyValueError::new_err("gaussian_nll: shape mismatch"));
     }
     Ok(Tensor {
         inner: loss_gaussian_nll(&mean.inner, &log_variance.inner, &target.inner),

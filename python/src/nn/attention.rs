@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 use crate::nn::cache::KvCache;
 use crate::param::Param;
 use crate::tensor::Tensor;
-use ::fastnn::nn::{MultiHeadAttention as RustMultiHeadAttention, Module};
+use ::fastnn::nn::{Module, MultiHeadAttention as RustMultiHeadAttention};
 
 /// Multi-head attention over `[batch, sequence, embed_dim]`.
 #[pyclass]
@@ -31,7 +31,9 @@ impl MultiHeadAttention {
         causal: bool,
     ) -> PyResult<Tensor> {
         Ok(Tensor {
-            inner: self.inner.attend(&query.inner, &key.inner, &value.inner, causal),
+            inner: self
+                .inner
+                .attend(&query.inner, &key.inner, &value.inner, causal),
         })
     }
 
@@ -72,6 +74,15 @@ impl MultiHeadAttention {
             .named_parameters()
             .into_iter()
             .map(|(_, p)| Py::new(py, Param { inner: p }))
+            .collect()
+    }
+
+    /// Named learnable parameters, preserving the Rust layer's parameter names.
+    pub fn named_parameters(&self, py: Python) -> PyResult<Vec<(String, Py<Param>)>> {
+        self.inner
+            .named_parameters()
+            .into_iter()
+            .map(|(name, p)| Ok((name, Py::new(py, Param { inner: p })?)))
             .collect()
     }
 

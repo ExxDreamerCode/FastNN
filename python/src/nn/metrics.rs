@@ -5,7 +5,8 @@ use pyo3::prelude::*;
 
 use crate::tensor::Tensor;
 use ::fastnn::nn::metrics::{
-    accuracy as rust_accuracy, top_k_accuracy as rust_top_k_accuracy, ConfusionMatrix as RustConfusionMatrix,
+    ConfusionMatrix as RustConfusionMatrix, accuracy as rust_accuracy,
+    top_k_accuracy as rust_top_k_accuracy,
 };
 
 /// Fraction of correctly predicted classes.

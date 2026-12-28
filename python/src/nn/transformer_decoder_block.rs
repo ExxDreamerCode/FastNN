@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 
 use crate::param::Param;
 use crate::tensor::Tensor;
-use ::fastnn::nn::{TransformerDecoderBlock as RustTransformerDecoderBlock, Module};
+use ::fastnn::nn::{Module, TransformerDecoderBlock as RustTransformerDecoderBlock};
 
 /// Pre-norm decoder block: causal self-attention, cross-attention, feed-forward.
 #[pyclass]
@@ -15,12 +15,7 @@ pub struct TransformerDecoderBlock {
 #[pymethods]
 impl TransformerDecoderBlock {
     #[new]
-    pub fn new(
-        model_dim: usize,
-        heads: usize,
-        hidden_dim: usize,
-        dropout: f32,
-    ) -> Self {
+    pub fn new(model_dim: usize, heads: usize, hidden_dim: usize, dropout: f32) -> Self {
         Self {
             inner: RustTransformerDecoderBlock::new(model_dim, heads, hidden_dim, dropout),
         }
@@ -43,9 +38,7 @@ impl TransformerDecoderBlock {
     ) -> PyResult<Tensor> {
         let mask = memory_mask.map(|m| &m.inner);
         Ok(Tensor {
-            inner: self
-                .inner
-                .decode_masked(&target.inner, &memory.inner, mask),
+            inner: self.inner.decode_masked(&target.inner, &memory.inner, mask),
         })
     }
 
@@ -62,6 +55,15 @@ impl TransformerDecoderBlock {
             .named_parameters()
             .into_iter()
             .map(|(_, p)| Py::new(py, Param { inner: p }))
+            .collect()
+    }
+
+    /// Named learnable parameters, preserving the Rust module's parameter names.
+    pub fn named_parameters(&self, py: Python) -> PyResult<Vec<(String, Py<Param>)>> {
+        self.inner
+            .named_parameters()
+            .into_iter()
+            .map(|(name, p)| Ok((name, Py::new(py, Param { inner: p })?)))
             .collect()
     }
 

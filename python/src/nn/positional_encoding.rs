@@ -3,7 +3,7 @@
 use pyo3::prelude::*;
 
 use crate::tensor::Tensor;
-use ::fastnn::nn::{PositionalEncoding as RustPositionalEncoding, Module};
+use ::fastnn::nn::{Module, PositionalEncoding as RustPositionalEncoding};
 
 /// Fixed sinusoidal position signal, added to token embeddings.
 #[pyclass]

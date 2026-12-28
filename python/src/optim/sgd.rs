@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 
 use crate::param::Param;
 use ::fastnn::nn::param::Param as RustParam;
-use ::fastnn::optim::{SGD as RustSGD, Optimizer};
+use ::fastnn::optim::{Optimizer, SGD as RustSGD};
 
 /// SGD with optional momentum, Nesterov, and weight decay.
 #[pyclass]
@@ -32,7 +32,10 @@ impl SGD {
             })
             .collect();
         let mut opt = RustSGD::new(inner_params, lr);
-        opt = opt.momentum(momentum).dampening(dampening).weight_decay(weight_decay);
+        opt = opt
+            .momentum(momentum)
+            .dampening(dampening)
+            .weight_decay(weight_decay);
         if nesterov {
             opt = opt.nesterov(true);
         }

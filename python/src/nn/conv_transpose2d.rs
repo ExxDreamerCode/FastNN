@@ -48,6 +48,15 @@ impl ConvTranspose2d {
             .collect()
     }
 
+    /// Named learnable parameters, preserving the Rust layer's parameter names.
+    pub fn named_parameters(&self, py: Python) -> PyResult<Vec<(String, Py<Param>)>> {
+        self.inner
+            .named_parameters()
+            .into_iter()
+            .map(|(name, p)| Ok((name, Py::new(py, Param { inner: p })?)))
+            .collect()
+    }
+
     /// Training mode (no-op for ConvTranspose2d).
     pub fn train(&self) {}
 
