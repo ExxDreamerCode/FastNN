@@ -12,8 +12,8 @@ fn gather_rows(tensor: &RustTensor, indices: &[usize]) -> RustTensor {
     let shape = tensor.shape();
     let rows = shape[0];
     if rows == 0 {
-        let mut output_shape = vec![0i64];
-        output_shape.extend(shape[1..].iter().map(|&dim| dim as i64));
+        let mut output_shape = vec![0usize];
+        output_shape.extend_from_slice(&shape[1..]);
         return RustTensor::zeros(&output_shape).to(tensor.device());
     }
     let columns = tensor.numel() / rows;
