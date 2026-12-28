@@ -789,10 +789,16 @@ def test_no_grad_disables_parameter_gradients():
 
 
 def test_detect_anomaly_catches_non_finite_gradients():
-    def bad_backward():
-        fn.Tensor([-1.0], [1]).sqrt().sum().backward()
+    layer = fn.Linear(1, 1)
+    weight, bias = layer.parameters()
+    weight.set_value(fn.Tensor([-1.0], [1, 1]))
+    bias.set_value(fn.Tensor([0.0], [1]))
 
-    with pytest.raises(BaseException, match="anomaly"):
+    def bad_backward():
+        # The negative output keeps the Sqrt backward rule on the autograd graph.
+        layer.forward(fn.Tensor([1.0], [1, 1])).sqrt().sum().backward()
+
+    with pytest.raises(RuntimeError, match="anomaly"):
         fn.detect_anomaly(bad_backward)
 
 
