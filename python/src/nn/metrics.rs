@@ -9,15 +9,63 @@ use ::fastnn::nn::metrics::{
     top_k_accuracy as rust_top_k_accuracy,
 };
 
+fn validate_predictions(
+    preds: &Tensor,
+    targets: &[usize],
+    name: &str,
+    allow_empty_batch: bool,
+) -> PyResult<usize> {
+    let shape = preds.inner.shape();
+    if shape.len() != 2 {
+        return Err(PyValueError::new_err(format!(
+            "{name}: preds must be 2-D [batch, num_classes], got {shape:?}"
+        )));
+    }
+    let (batch, classes) = (shape[0], shape[1]);
+    if classes == 0 {
+        return Err(PyValueError::new_err(format!(
+            "{name}: num_classes must be positive"
+        )));
+    }
+    if batch == 0 && !allow_empty_batch {
+        return Err(PyValueError::new_err(format!(
+            "{name}: batch must not be empty"
+        )));
+    }
+    if targets.len() != batch {
+        return Err(PyValueError::new_err(format!(
+            "{name}: {} targets for batch size {batch}",
+            targets.len()
+        )));
+    }
+    if let Some((index, target)) = targets
+        .iter()
+        .enumerate()
+        .find(|(_, target)| **target >= classes)
+    {
+        return Err(PyValueError::new_err(format!(
+            "{name}: target at index {index} ({target}) is outside 0..{classes}"
+        )));
+    }
+    Ok(classes)
+}
+
 /// Fraction of correctly predicted classes.
 #[pyfunction]
 pub fn accuracy(preds: &Tensor, targets: Vec<usize>) -> PyResult<f32> {
+    validate_predictions(preds, &targets, "accuracy", false)?;
     Ok(rust_accuracy(&preds.inner, &targets))
 }
 
-/// Fraction of examples whose true class is among the top-`k` logits.
+/// Fraction of examples whose true class is among the top-k logits.
 #[pyfunction]
 pub fn top_k_accuracy(preds: &Tensor, targets: Vec<usize>, k: usize) -> PyResult<f32> {
+    let classes = validate_predictions(preds, &targets, "top_k_accuracy", false)?;
+    if k == 0 || k > classes {
+        return Err(PyValueError::new_err(format!(
+            "top_k_accuracy: k must be in 1..={classes}, got {k}"
+        )));
+    }
     Ok(rust_top_k_accuracy(&preds.inner, &targets, k))
 }
 
@@ -31,10 +79,15 @@ pub struct ConfusionMatrix {
 #[pymethods]
 impl ConfusionMatrix {
     #[new]
-    pub fn new(num_classes: usize) -> Self {
-        Self {
-            inner: RustConfusionMatrix::new(num_classes),
+    pub fn new(num_classes: usize) -> PyResult<Self> {
+        if num_classes == 0 {
+            return Err(PyValueError::new_err(
+                "ConfusionMatrix: num_classes must be positive",
+            ));
         }
+        Ok(Self {
+            inner: RustConfusionMatrix::new(num_classes),
+        })
     }
 
     /// Number of classes.
@@ -49,6 +102,13 @@ impl ConfusionMatrix {
 
     /// Add one batch of predictions.
     pub fn add(&mut self, preds: &Tensor, targets: Vec<usize>) -> PyResult<()> {
+        let classes = validate_predictions(preds, &targets, "ConfusionMatrix.add", true)?;
+        if classes != self.inner.num_classes() {
+            return Err(PyValueError::new_err(format!(
+                "ConfusionMatrix.add: predictions have {classes} classes, matrix has {}",
+                self.inner.num_classes()
+            )));
+        }
         self.inner.add(&preds.inner, &targets);
         Ok(())
     }

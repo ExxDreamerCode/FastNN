@@ -1189,3 +1189,68 @@ def test_load_training_rejects_different_optimizer_hyperparameters(tmp_path):
         fn.load_training_py(target, incompatible_optimizer, path)
 
     assert [param.value().to_vec() for param in target.parameters()] == before
+
+
+def test_metrics_raise_value_error_for_invalid_inputs():
+    predictions = fn.Tensor([0.1, 0.9, 0.8, 0.2], [2, 2])
+    with pytest.raises(ValueError, match="2-D"):
+        fn.accuracy(fn.Tensor([0.1, 0.9], [2]), [1, 0])
+    with pytest.raises(ValueError, match="batch"):
+        fn.accuracy(fn.Tensor([], [0, 2]), [])
+    with pytest.raises(ValueError, match="targets"):
+        fn.accuracy(predictions, [1])
+    with pytest.raises(ValueError, match="outside"):
+        fn.accuracy(predictions, [1, 2])
+    with pytest.raises(ValueError, match="k must be"):
+        fn.top_k_accuracy(predictions, [1, 0], 0)
+    with pytest.raises(ValueError, match="k must be"):
+        fn.top_k_accuracy(predictions, [1, 0], 3)
+    with pytest.raises(ValueError, match="num_classes"):
+        fn.ConfusionMatrix(0)
+    matrix = fn.ConfusionMatrix(2)
+    with pytest.raises(ValueError, match="predictions have"):
+        matrix.add(fn.Tensor([0.1, 0.9, 0.2, 0.8, 0.1, 0.9], [2, 3]), [1, 2])
+    with pytest.raises(ValueError, match="outside"):
+        matrix.add(predictions, [0, 2])
+
+
+def test_metric_losses_raise_value_error_for_invalid_inputs():
+    a = fn.Tensor([1.0, 0.0], [1, 2])
+    b = fn.Tensor([0.0, 1.0], [1, 2])
+    with pytest.raises(ValueError, match="targets"):
+        fn.cosine_embedding(a, b, [], 0.0)
+    with pytest.raises(ValueError, match="only -1 or 1"):
+        fn.cosine_embedding(a, b, [0.0], 0.0)
+    with pytest.raises(ValueError, match="shape mismatch"):
+        fn.triplet_margin(a, fn.Tensor([1.0, 2.0, 3.0], [1, 3]), b, 1.0)
+    with pytest.raises(ValueError, match="margin must be finite"):
+        fn.triplet_margin(a, b, b, float("inf"))
+    with pytest.raises(ValueError, match="scores"):
+        fn.margin_ranking(a, b, [], 0.0)
+    with pytest.raises(ValueError, match="only -1 or 1"):
+        fn.margin_ranking(fn.Tensor([1.0], [1]), fn.Tensor([0.0], [1]), [0.0], 0.0)
+    with pytest.raises(ValueError, match="only 0 or 1"):
+        fn.contrastive(a, b, [-1.0], 1.0)
+    with pytest.raises(ValueError, match="temperature"):
+        fn.info_nce(a, b, 0.0)
+    with pytest.raises(ValueError, match="temperature"):
+        fn.info_nce(a, b, float("nan"))
+
+
+def test_losses_raise_value_error_for_invalid_inputs():
+    prediction = fn.Tensor([0.2, 0.8], [2])
+    target = fn.Tensor([0.0, 1.0], [2])
+    with pytest.raises(ValueError, match="delta"):
+        fn.huber(prediction, target, 0.0)
+    with pytest.raises(ValueError, match="delta"):
+        fn.huber(prediction, target, float("nan"))
+    with pytest.raises(ValueError, match="2-D"):
+        fn.nll(prediction, [0, 1])
+    with pytest.raises(ValueError, match="targets"):
+        fn.nll(fn.Tensor([0.1, 0.9, 0.8, 0.2], [2, 2]), [0])
+    with pytest.raises(ValueError, match="outside"):
+        fn.nll(fn.Tensor([0.1, 0.9, 0.8, 0.2], [2, 2]), [0, 2])
+    with pytest.raises(ValueError, match="gamma"):
+        fn.focal_bce_with_logits(prediction, target, -1.0, 0.25)
+    with pytest.raises(ValueError, match="alpha"):
+        fn.focal_bce_with_logits(prediction, target, 2.0, 1.5)

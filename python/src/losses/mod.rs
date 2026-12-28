@@ -19,6 +19,11 @@ fn check_same_shape(a: &Tensor, b: &Tensor, name: &str) -> PyResult<()> {
             b.inner.shape()
         )));
     }
+    if a.inner.numel() == 0 {
+        return Err(PyValueError::new_err(format!(
+            "{name}: inputs must not be empty"
+        )));
+    }
     Ok(())
 }
 
@@ -62,6 +67,11 @@ pub fn bce_with_logits(logits: &Tensor, target: &Tensor) -> PyResult<Tensor> {
 #[pyfunction]
 pub fn huber(prediction: &Tensor, target: &Tensor, delta: f32) -> PyResult<Tensor> {
     check_same_shape(prediction, target, "huber")?;
+    if !delta.is_finite() || delta <= 0.0 {
+        return Err(PyValueError::new_err(
+            "huber: delta must be finite and positive",
+        ));
+    }
     Ok(Tensor {
         inner: loss_huber(&prediction.inner, &target.inner, delta),
     })
@@ -79,6 +89,33 @@ pub fn kl_divergence(prediction: &Tensor, target: &Tensor) -> PyResult<Tensor> {
 /// Negative log-likelihood over rows of log-probabilities.
 #[pyfunction]
 pub fn nll(log_probs: &Tensor, targets: Vec<usize>) -> PyResult<Tensor> {
+    let shape = log_probs.inner.shape();
+    if shape.len() != 2 {
+        return Err(PyValueError::new_err(format!(
+            "nll: log_probs must be 2-D [batch, classes], got {shape:?}"
+        )));
+    }
+    let (batch, classes) = (shape[0], shape[1]);
+    if batch == 0 || classes == 0 {
+        return Err(PyValueError::new_err(
+            "nll: batch and number of classes must be positive",
+        ));
+    }
+    if targets.len() != batch {
+        return Err(PyValueError::new_err(format!(
+            "nll: {} targets for batch size {batch}",
+            targets.len()
+        )));
+    }
+    if let Some((index, target)) = targets
+        .iter()
+        .enumerate()
+        .find(|(_, target)| **target >= classes)
+    {
+        return Err(PyValueError::new_err(format!(
+            "nll: target at index {index} ({target}) is outside 0..{classes}"
+        )));
+    }
     Ok(Tensor {
         inner: loss_nll(&log_probs.inner, &targets),
     })
@@ -105,11 +142,8 @@ pub fn smooth_l1(prediction: &Tensor, target: &Tensor) -> PyResult<Tensor> {
 /// Gaussian negative log-likelihood.
 #[pyfunction]
 pub fn gaussian_nll(mean: &Tensor, log_variance: &Tensor, target: &Tensor) -> PyResult<Tensor> {
-    if mean.inner.shape() != target.inner.shape()
-        || mean.inner.shape() != log_variance.inner.shape()
-    {
-        return Err(PyValueError::new_err("gaussian_nll: shape mismatch"));
-    }
+    check_same_shape(mean, target, "gaussian_nll")?;
+    check_same_shape(mean, log_variance, "gaussian_nll")?;
     Ok(Tensor {
         inner: loss_gaussian_nll(&mean.inner, &log_variance.inner, &target.inner),
     })
@@ -133,6 +167,16 @@ pub fn focal_bce_with_logits(
     alpha: f32,
 ) -> PyResult<Tensor> {
     check_same_shape(logits, target, "focal_bce_with_logits")?;
+    if !gamma.is_finite() || gamma < 0.0 {
+        return Err(PyValueError::new_err(
+            "focal_bce_with_logits: gamma must be finite and non-negative",
+        ));
+    }
+    if !alpha.is_finite() || !(0.0..=1.0).contains(&alpha) {
+        return Err(PyValueError::new_err(
+            "focal_bce_with_logits: alpha must be finite and in [0, 1]",
+        ));
+    }
     Ok(Tensor {
         inner: loss_focal_bce_with_logits(&logits.inner, &target.inner, gamma, alpha),
     })
