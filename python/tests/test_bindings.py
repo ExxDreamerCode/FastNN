@@ -1254,3 +1254,44 @@ def test_losses_raise_value_error_for_invalid_inputs():
         fn.focal_bce_with_logits(prediction, target, -1.0, 0.25)
     with pytest.raises(ValueError, match="alpha"):
         fn.focal_bce_with_logits(prediction, target, 2.0, 1.5)
+
+
+def test_tensor_shape_ops_reject_invalid_ranges():
+    matrix = fn.Tensor([1.0, 2.0, 3.0, 4.0], [2, 2])
+    with pytest.raises(ValueError, match="expected 1"):
+        matrix.squeeze(0)
+    with pytest.raises(ValueError, match="exceeds axis"):
+        matrix.narrow(0, 1, 2)
+    with pytest.raises(ValueError, match="overflows"):
+        matrix.narrow(0, 1, 2 ** (8 * struct.calcsize("P")) - 1)
+
+
+def test_tensor_cat_and_stack_validate_shapes_and_axes():
+    a = fn.Tensor([1.0, 2.0], [1, 2])
+    b = fn.Tensor([3.0, 4.0], [1, 2])
+    assert fn.Tensor.cat([a, b], 0).shape() == [2, 2]
+    assert fn.Tensor.stack([a, b], 0).shape() == [2, 1, 2]
+    with pytest.raises(ValueError, match="axis"):
+        fn.Tensor.cat([a, b], 2)
+    with pytest.raises(ValueError, match="axis"):
+        fn.Tensor.stack([a, b], 4)
+    with pytest.raises(ValueError, match="incompatible shape"):
+        fn.Tensor.cat([a, fn.Tensor([1.0, 2.0, 3.0], [1, 3])], 0)
+    with pytest.raises(ValueError, match="expected"):
+        fn.Tensor.stack([a, fn.Tensor([1.0, 2.0, 3.0], [1, 3])], 0)
+
+
+def test_lstm_rejects_invalid_initial_state_shapes():
+    lstm = fn.LSTM(input_size=3, hidden_size=4)
+    x = fn.Tensor.randn([2, 3, 3])
+    with pytest.raises(ValueError, match="initial_h must have shape"):
+        lstm.run(x, initial_h=fn.Tensor.zeros([2, 3]))
+    with pytest.raises(ValueError, match="initial_c must have shape"):
+        lstm.run(x, initial_c=fn.Tensor.zeros([1, 4]))
+
+
+def test_empty_dataloader_iteration_is_safe():
+    inputs = fn.Tensor([], [0, 2])
+    targets = fn.Tensor([], [0, 1])
+    loader = fn.DataLoader(inputs, targets, batch_size=4)
+    assert list(loader.iter()) == []

@@ -10,6 +10,8 @@ use ::fastnn::nn::{LSTM as RustLSTM, Module};
 #[pyclass]
 pub struct LSTM {
     pub(crate) inner: RustLSTM,
+    input_size: usize,
+    hidden_size: usize,
 }
 
 #[pymethods]
@@ -18,6 +20,8 @@ impl LSTM {
     pub fn new(input_size: usize, hidden_size: usize) -> Self {
         Self {
             inner: RustLSTM::new(input_size, hidden_size),
+            input_size,
+            hidden_size,
         }
     }
 
@@ -30,24 +34,40 @@ impl LSTM {
         initial_h: Option<&Tensor>,
         initial_c: Option<&Tensor>,
     ) -> PyResult<(Tensor, Tensor, Tensor)> {
-        let zero_state = |state: &Tensor| {
-            ::fastnn::tensor::Tensor::zeros(state.inner.shape()).to(state.inner.device())
-        };
-        let initial_h_zero;
-        let initial_c_zero;
-        let initial = match (initial_h, initial_c) {
-            (Some(h), Some(c)) => Some((&h.inner, &c.inner)),
-            (Some(h), None) => {
-                initial_c_zero = zero_state(h);
-                Some((&h.inner, &initial_c_zero))
+        let input_shape = x.inner.shape();
+        if input_shape.len() != 3 || input_shape[2] != self.input_size || input_shape[1] == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "LSTM expects [batch, sequence, {}], got {input_shape:?}",
+                self.input_size
+            )));
+        }
+        let expected_state_shape = [input_shape[0], self.hidden_size];
+        for (name, state) in [("initial_h", initial_h), ("initial_c", initial_c)] {
+            if let Some(state) = state {
+                if state.inner.shape() != expected_state_shape.as_slice() {
+                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "LSTM {name} must have shape {expected_state_shape:?}, got {:?}",
+                        state.inner.shape()
+                    )));
+                }
+                if state.inner.device().to_string() != x.inner.device().to_string() {
+                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "LSTM {name} must be on the same device as input"
+                    )));
+                }
             }
-            (None, Some(c)) => {
-                initial_h_zero = zero_state(c);
-                Some((&initial_h_zero, &c.inner))
-            }
-            (None, None) => None,
-        };
-        let (out, h, c) = self.inner.run(&x.inner, initial);
+        }
+        let zero_state =
+            || ::fastnn::tensor::Tensor::zeros(&expected_state_shape).to(x.inner.device());
+        let initial_h_zero = zero_state();
+        let initial_c_zero = zero_state();
+        let h = initial_h
+            .map(|state| &state.inner)
+            .unwrap_or(&initial_h_zero);
+        let c = initial_c
+            .map(|state| &state.inner)
+            .unwrap_or(&initial_c_zero);
+        let (out, h, c) = self.inner.run(&x.inner, Some((h, c)));
         Ok((
             Tensor { inner: out },
             Tensor { inner: h },

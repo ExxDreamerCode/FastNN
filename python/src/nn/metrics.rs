@@ -102,11 +102,32 @@ impl ConfusionMatrix {
 
     /// Add one batch of predictions.
     pub fn add(&mut self, preds: &Tensor, targets: Vec<usize>) -> PyResult<()> {
-        let classes = validate_predictions(preds, &targets, "ConfusionMatrix.add", true)?;
-        if classes != self.inner.num_classes() {
+        let shape = preds.inner.shape();
+        if shape.len() != 2 {
             return Err(PyValueError::new_err(format!(
-                "ConfusionMatrix.add: predictions have {classes} classes, matrix has {}",
-                self.inner.num_classes()
+                "ConfusionMatrix.add: preds must be 2-D [batch, num_classes], got {shape:?}"
+            )));
+        }
+        let (batch, prediction_classes) = (shape[0], shape[1]);
+        let matrix_classes = self.inner.num_classes();
+        if prediction_classes == 0 || prediction_classes > matrix_classes {
+            return Err(PyValueError::new_err(format!(
+                "ConfusionMatrix.add: predictions have {prediction_classes} classes, matrix supports 1..={matrix_classes}"
+            )));
+        }
+        if targets.len() != batch {
+            return Err(PyValueError::new_err(format!(
+                "ConfusionMatrix.add: {} targets for batch size {batch}",
+                targets.len()
+            )));
+        }
+        if let Some((index, target)) = targets
+            .iter()
+            .enumerate()
+            .find(|(_, target)| **target >= matrix_classes)
+        {
+            return Err(PyValueError::new_err(format!(
+                "ConfusionMatrix.add: target at index {index} ({target}) is outside 0..{matrix_classes}"
             )));
         }
         self.inner.add(&preds.inner, &targets);

@@ -477,6 +477,12 @@ impl Tensor {
                 self.inner.shape()
             )));
         }
+        if self.inner.shape()[axis] != 1 {
+            return Err(PyValueError::new_err(format!(
+                "squeeze: axis {axis} has size {}, expected 1",
+                self.inner.shape()[axis]
+            )));
+        }
         Ok(Tensor {
             inner: self.inner.squeeze(axis),
         })
@@ -488,6 +494,15 @@ impl Tensor {
             return Err(PyValueError::new_err(format!(
                 "narrow: axis {axis} out of range for shape {:?}",
                 self.inner.shape()
+            )));
+        }
+        let dimension = self.inner.shape()[axis];
+        let end = start
+            .checked_add(len)
+            .ok_or_else(|| PyValueError::new_err("narrow: start + len overflows"))?;
+        if end > dimension {
+            return Err(PyValueError::new_err(format!(
+                "narrow: range {start}..{end} exceeds axis {axis} with size {dimension}"
             )));
         }
         Ok(Tensor {
@@ -518,6 +533,33 @@ impl Tensor {
         if tensors.is_empty() {
             return Err(PyValueError::new_err("cat: needs at least one tensor"));
         }
+        let reference = tensors[0].inner.shape();
+        if axis >= reference.len() {
+            return Err(PyValueError::new_err(format!(
+                "cat: axis {axis} out of range for shape {reference:?}"
+            )));
+        }
+        let device = tensors[0].inner.device().to_string();
+        for (index, tensor) in tensors.iter().enumerate().skip(1) {
+            let shape = tensor.inner.shape();
+            if shape.len() != reference.len() {
+                return Err(PyValueError::new_err(format!(
+                    "cat: tensor {index} has rank {}, expected {}",
+                    shape.len(),
+                    reference.len()
+                )));
+            }
+            if tensor.inner.device().to_string() != device {
+                return Err(PyValueError::new_err(
+                    "cat: all tensors must be on the same device",
+                ));
+            }
+            if (0..shape.len()).any(|dim| dim != axis && shape[dim] != reference[dim]) {
+                return Err(PyValueError::new_err(format!(
+                    "cat: tensor {index} has incompatible shape {shape:?} for axis {axis} and reference {reference:?}"
+                )));
+            }
+        }
         let parts: Vec<&RustTensor> = tensors.iter().map(|t| &t.inner).collect();
         Ok(Tensor {
             inner: RustTensor::cat(&parts, axis),
@@ -529,6 +571,27 @@ impl Tensor {
     pub fn stack(tensors: Vec<Tensor>, axis: usize) -> PyResult<Tensor> {
         if tensors.is_empty() {
             return Err(PyValueError::new_err("stack: needs at least one tensor"));
+        }
+        let reference = tensors[0].inner.shape();
+        if axis > reference.len() {
+            return Err(PyValueError::new_err(format!(
+                "stack: axis {axis} out of range for rank {}",
+                reference.len()
+            )));
+        }
+        let device = tensors[0].inner.device().to_string();
+        for (index, tensor) in tensors.iter().enumerate().skip(1) {
+            let shape = tensor.inner.shape();
+            if shape != reference {
+                return Err(PyValueError::new_err(format!(
+                    "stack: tensor {index} has shape {shape:?}, expected {reference:?}"
+                )));
+            }
+            if tensor.inner.device().to_string() != device {
+                return Err(PyValueError::new_err(
+                    "stack: all tensors must be on the same device",
+                ));
+            }
         }
         let parts: Vec<&RustTensor> = tensors.iter().map(|t| &t.inner).collect();
         Ok(Tensor {
