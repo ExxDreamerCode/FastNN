@@ -50,6 +50,25 @@ impl TensorDataset {
         })
     }
 
+    /// Return one (input, target) sample by index.
+    pub fn get(&self, index: usize) -> PyResult<(Tensor, Tensor)> {
+        if index >= self.len {
+            return Err(PyValueError::new_err(format!(
+                "TensorDataset index {index} out of range for length {}",
+                self.len
+            )));
+        }
+        let indices = [index];
+        Ok((
+            Tensor {
+                inner: gather_rows(&self.inner, &indices),
+            },
+            Tensor {
+                inner: gather_rows(&self.targets, &indices),
+            },
+        ))
+    }
+
     /// Number of items.
     pub fn len(&self) -> usize {
         self.len
@@ -137,6 +156,22 @@ impl DataLoader {
             shuffle: false,
             drop_last: false,
             len: inputs.inner.dim(0),
+        })
+    }
+
+    /// Construct a loader directly from a TensorDataset.
+    #[staticmethod]
+    pub fn from_dataset(dataset: &TensorDataset, batch_size: usize) -> PyResult<Self> {
+        if batch_size == 0 {
+            return Err(PyValueError::new_err("batch_size must be positive"));
+        }
+        Ok(Self {
+            inputs: dataset.inner.clone(),
+            targets: dataset.targets.clone(),
+            batch_size,
+            shuffle: false,
+            drop_last: false,
+            len: dataset.len,
         })
     }
 
