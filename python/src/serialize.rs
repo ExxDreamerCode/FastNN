@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::nn::sequential::Sequential;
 use crate::optim::{Adadelta, Adagrad, Adam, AdamW, Lion, Lookahead, RAdam, RMSprop, SGD};
+use crate::param::Param;
 use crate::tensor::Tensor;
 use ::fastnn::optim::{Optimizer, OptimizerState};
 use ::fastnn::serialize::{
@@ -187,6 +188,7 @@ pub fn load_training_py(
     }
     let step = load_counter(&saved, "meta/step_exact", "meta/step")?;
     let optimizer_steps = load_counter(&saved, "meta/optim_steps_exact", "meta/optim_steps")?;
+    validate_optimizer_state_shapes(py, optimizer, &saved, &kind)?;
     let lookahead_state = validate_lookahead_state(optimizer, &saved)?;
     let mut state = OptimizerState::new(optimizer_steps);
     for (name, tensor) in &saved {
@@ -371,6 +373,72 @@ fn restore_lookahead_state(
         let mut opt = optimizer.extract::<PyRefMut<'_, Lookahead>>()?;
         opt.slow = slow;
         opt.since_sync = since_sync;
+    }
+    Ok(())
+}
+
+/// Validate serialized optimizer slots against the parameters they belong to.
+/// This must run before load_state: the core OptimizerState::take checks slot
+/// indices, but tensor shape errors would otherwise surface during an update.
+fn validate_optimizer_state_shapes(
+    py: Python,
+    optimizer: &Bound<'_, PyAny>,
+    saved: &BTreeMap<String, RustTensor>,
+    kind: &str,
+) -> PyResult<()> {
+    if let Ok(opt) = optimizer.extract::<PyRef<'_, Lookahead>>() {
+        let inner = opt.inner.clone_ref(py);
+        let inner_kind = optimizer_kind(inner.bind(py))?;
+        return validate_optimizer_state_shapes(py, inner.bind(py), saved, &inner_kind);
+    }
+
+    let allowed_slots: &[&str] = match kind {
+        "Adam" | "AdamW" | "RAdam" => &["moment1", "moment2"],
+        "SGD" => &["velocity"],
+        "RMSprop" => &["square_avg", "grad_avg", "momentum"],
+        "Adagrad" => &["accumulator"],
+        "Adadelta" => &["square_avg", "delta_avg"],
+        "Lion" => &["momentum"],
+        _ => {
+            return Err(PyRuntimeError::new_err(format!(
+                "load_training: unsupported optimizer state type '{kind}'"
+            )));
+        }
+    };
+    let params: Vec<Py<Param>> = optimizer.call_method0("parameters")?.extract()?;
+
+    for (key, tensor) in saved {
+        let Some(slot_key) = key.strip_prefix("optim/") else {
+            continue;
+        };
+        let (slot, index) = slot_key.rsplit_once('/').ok_or_else(|| {
+            PyRuntimeError::new_err(format!(
+                "load_training: malformed optimizer state key '{key}'"
+            ))
+        })?;
+        if !allowed_slots.contains(&slot) {
+            return Err(PyRuntimeError::new_err(format!(
+                "load_training: unexpected optimizer state slot '{slot}' for {kind}"
+            )));
+        }
+        let index = index.parse::<usize>().map_err(|_| {
+            PyRuntimeError::new_err(format!(
+                "load_training: invalid parameter index in optimizer state key '{key}'"
+            ))
+        })?;
+        let param = params.get(index).ok_or_else(|| {
+            PyRuntimeError::new_err(format!(
+                "load_training: optimizer state '{key}' has no matching parameter ({} parameters)",
+                params.len()
+            ))
+        })?;
+        let expected_shape = param.borrow(py).inner.shape();
+        if tensor.shape() != expected_shape {
+            return Err(PyRuntimeError::new_err(format!(
+                "load_training: optimizer state '{key}' shape mismatch: expected {expected_shape:?}, got {:?}",
+                tensor.shape()
+            )));
+        }
     }
     Ok(())
 }

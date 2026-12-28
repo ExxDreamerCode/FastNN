@@ -612,7 +612,7 @@ def test_detect_anomaly_normal():
     def good_fn():
         return 42
 
-    fn.detect_anomaly(good_fn)
+    assert fn.detect_anomaly(good_fn) == 42
 
 
 def test_detect_anomaly_propagates_python_error():
@@ -1122,3 +1122,29 @@ def test_batch_rejects_incompatible_batch_dimensions():
     targets = fn.Tensor([0.0, 1.0, 2.0], [3, 1])
     with pytest.raises(ValueError, match="Batch:"):
         fn.Batch(inputs, targets)
+
+
+def test_load_training_rejects_optimizer_state_shape_mismatch(tmp_path):
+    path = str(tmp_path / "optimizer-shape-mismatch.fdl")
+    source = _make_model()
+    source_optimizer = fn.Adam(source.parameters(), lr=0.001)
+    x = fn.Tensor.randn([4, 4])
+    targets = [0, 1, 2, 0]
+    source_optimizer.zero_grad()
+    fn.cross_entropy(source.forward(x), targets).backward()
+    source_optimizer.step()
+    fn.save_training_py(source, source_optimizer, 5, path)
+
+    target = _make_model()
+    before = [param.value().to_vec() for param in target.parameters()]
+
+    incompatible = fn.Sequential()
+    incompatible.add(fn.Linear(5, 8))
+    incompatible.add(fn.ReLU())
+    incompatible.add(fn.Linear(8, 3))
+    optimizer = fn.Adam(incompatible.parameters(), lr=0.001)
+
+    with pytest.raises(RuntimeError, match=r"optimizer state .* shape mismatch"):
+        fn.load_training_py(target, optimizer, path)
+
+    assert [param.value().to_vec() for param in target.parameters()] == before
